@@ -2,7 +2,7 @@
 # Installs Crate Digger on a Force or another MPC whose MPC OS lists plugins in MPC.settings. Run on the device as root, from the unzipped folder:
 #   sh install-force.sh [-y] [-t <synths-dir>]
 # Copies "VST2 Plugins/sd88me - VST - Crate Digger" (the plugin, its skin and its engine) into a Synths folder (default /sdcard/Synths), backs up
-# MPC.settings, registers the plugin, and restarts MPC. A 1.x install (same uid) is replaced: your channels.txt is kept. Safe to run again.
+# MPC.settings, registers the plugin, and restarts MPC. A 1.x install (same uid) is replaced: your channels.txt and discogs_token.txt are kept. Safe to run again.
 set -e
 cd "$(dirname "$0")"
 NAME='Crate Digger'; SKIN='sd88me - VST - Crate Digger'; SO='cratedigger-arm32.so'; UID_HEX='43724467'; LEGACY_SO='/sdcard/vst/cratedigger.so'
@@ -58,6 +58,7 @@ fi
 for c in "$NEW/channels.txt" "$NEW/cratedigger/channels.txt" "/sdcard/vst/cratedigger/channels.txt"; do
     if [ -f "$c" ]; then cp "$c" "$STAGE/channels.txt"; echo "kept your channels.txt from $c"; break; fi
 done
+if [ -f "$NEW/discogs_token.txt" ]; then cp "$NEW/discogs_token.txt" "$STAGE/discogs_token.txt"; echo "kept your discogs_token.txt"; fi
 if [ -e "$NEW" ]; then mv "$NEW" "$OLD"; fi
 mv "$STAGE" "$NEW"
 rm -rf "$OLD"

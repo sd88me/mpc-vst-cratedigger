@@ -30,9 +30,9 @@ PY
   cp "$here/docs/channels.example.txt" "$st/Content/channels.example.txt"
   printf '<PLUGIN name="Crate Digger" descriptiveName="Crate Digger" format="VST" category="Synth" manufacturer="sd88me" version="%s" file="cratedigger.so" uid="43724467" isInstrument="1" fileTime="0" infoUpdateTime="0" numInputs="0" numOutputs="2" isShell="0"/>\n' "$VER" > "$st/entry.xml"
   python3 "$MPC_VST/tools/release.py" --so "$st/cratedigger.so" --skin "$st/$DIR" --entry "$st/entry.xml" --version "$VER" \
-    --extra "$st/Content:Content" --user-data channels.txt \
+    --extra "$st/Content:Content" --user-data channels.txt --user-data discogs_token.txt \
     --repo sd88me/mpc-vst-cratedigger --license GPL-3.0-or-later --id crate-digger \
-    --requires "A network connection (streams from Discogs and the web)" \
+    --requires "A network connection (streams from Discogs and the web); Discogs search needs a free Discogs token" \
     --about "Dig for records by genre, style, decade, region and country on Discogs, then stream and play them into your MPC track. Needs a network connection." \
     -o "$st/dist"
   z=$(ls "$st/dist"/*.zip); cp "$z" "$out/Crate-Digger-$VER-mpc-$cpu.zip"

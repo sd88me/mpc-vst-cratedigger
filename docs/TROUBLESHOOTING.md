@@ -62,8 +62,9 @@ the full text is also written to a log file on the device (see below).
 
 | SEARCH line says | Meaning | Fix |
 |---|---|---|
-| `DISCOGS RATE LIMIT HIT, RETRY IN ~Ns` | Discogs said too many requests | Add a token (below), or wait N seconds |
-| `DISCOGS REJECTED THE TOKEN (HTTP 401/403)` | The token is wrong or revoked | Re-check `webstream_providers.json` |
+| `DISCOGS NEEDS A TOKEN, SEE THE README` | No token was found; Discogs refuses requests without one | Set a token (below) |
+| `DISCOGS RATE LIMIT HIT, RETRY IN ~Ns` | Discogs said too many requests | Wait N seconds |
+| `DISCOGS REJECTED THE TOKEN (HTTP 401/403)` | The token is wrong or revoked | Re-check `discogs_token.txt` (below) |
 | `NO NETWORK: DNS LOOKUP FAILED` / `NO NETWORK: ...` | The device can't reach the internet | Check the device's network connection |
 | `NO ANSWER FROM DISCOGS (TIMED OUT)` | Discogs or the connection is too slow | Try again |
 | `DISCOGS SERVER ERROR (HTTP 5xx), TRY AGAIN` | Discogs is having a bad moment | Try again later |
@@ -76,18 +77,17 @@ The STATUS line names why a track would not play: `PRIVATE VIDEO`, `VIDEO REMOVE
 `YT-DLP MISSING` or `RESOLVE FAILED`; NOW PLAYING then shows the track and yt-dlp's own wording. A
 track that simply played to the end shows `TRACK ENDED`.
 
-### 1. Set a Discogs token (fixes most search errors)
+### 1. Set a Discogs token
 
-Without a token, the device is capped at 25 Discogs requests/minute, and a single search can
-use up to ~24 of those (one page-count probe, up to 3 page fetches, and up to 4 release
-lookups per result) — so a second search shortly after, or another device on the same
-network, easily trips a rate limit. A free personal token raises the limit to 60/min:
+Discogs search needs one. Generate a free personal access token at <https://www.discogs.com/settings/developers> and save it,
+alone on one line, as `discogs_token.txt` in the plugin folder (next to `plugin.json`). Then press SEARCH again.
 
-1. Get a token at <https://www.discogs.com/settings/developers>.
-2. On the device, create/edit `/data/UserData/schwung/config/webstream_providers.json`:
-   ```json
-   { "providers": { "cratedig": { "token": "YOUR_DISCOGS_PERSONAL_TOKEN" } } }
-   ```
+On 2.2.2 and earlier, which say `DISCOGS REJECTED THE TOKEN (HTTP 401)` when there is no token at all, put it in
+`/data/UserData/schwung/config/webstream_providers.json` instead (create the folder if needed) and restart the MPC:
+
+```json
+{ "providers": { "cratedig": { "token": "YOUR_DISCOGS_PERSONAL_TOKEN" } } }
+```
 
 ### 2. Check the runtime log
 

@@ -48,6 +48,9 @@ def handler(fake):
                 else:
                     fake.too_many += 1
                 remaining = fake.limit - len(fake.window)
+            auth = self.headers.get("Authorization") or ""
+            if auth in ("", "Discogs token=bad"):      # as api.discogs.com since December 2026
+                return self.reply(401, {"message": "You must authenticate to access this resource."}, remaining)
             if over:
                 return self.reply(429, {"message": "slow down"}, remaining, {"Retry-After": "30"})
             m = re.match(r"/releases/(\d+)$", self.path)
@@ -91,12 +94,13 @@ def serve(limit):
 
 
 class Daemon:
-    def __init__(self, path, base, work, token=""):
+    def __init__(self, path, base, work, token="t"):
         mod = os.path.join(work, "module")
         os.makedirs(os.path.join(mod, "secrets"), exist_ok=True)
         if token:
             open(os.path.join(mod, "secrets", "discogs_token.txt"), "w").write(token)
-        env = dict(os.environ, CRATEDIG_DISCOGS_BASE=base, CRATEDIG_OEMBED_BASE=base, CRATEDIG_CACHE_DIR=os.path.join(work, "cache"),
+        self.token_file = os.path.join(work, "discogs_token.txt")
+        env = dict(os.environ, CRATEDIG_TOKEN_FILE=self.token_file, DISCOGS_TOKEN="", CRATEDIG_DISCOGS_BASE=base, CRATEDIG_OEMBED_BASE=base, CRATEDIG_CACHE_DIR=os.path.join(work, "cache"),
                    WEBSTREAM_MODULE_DIR=mod, WEBSTREAM_PROVIDER_CONFIG=os.path.join(work, "none.json"))
         self.p = subprocess.Popen([sys.executable, "-I", path, os.path.join(work, "no-yt-dlp")], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, env=env, cwd=work)
@@ -131,9 +135,9 @@ def check(cond, msg):
     print("  ok:", msg)
 
 
-def timed_search(path, token=""):
+def timed_search(path, token="t"):
     work = tempfile.mkdtemp()
-    fake, srv, base = serve(60 if token else 25)
+    fake, srv, base = serve(60)
     try:
         d = Daemon(path, base, work, token)
         items, secs, end = d.search({"genre": "Funk / Soul", "decade": "1970s"})
@@ -145,7 +149,7 @@ def timed_search(path, token=""):
 
 
 def test_search_and_cache():
-    print("cold search, then a restart with the disk cache (no token: 25 calls a minute)")
+    print("cold search, then a restart with the disk cache (a tight limit: 25 calls a minute)")
     work = tempfile.mkdtemp()
     fake, srv, base = serve(25)
     try:
@@ -172,7 +176,7 @@ def test_search_and_cache():
         check(len(cached) >= 16, f"{len(cached)} releases remembered")
         items, secs, end = d.search({"genre": "Funk / Soul", "decade": "1970s"})
         check(len(items) >= 14, f"{len(items)} results after restart (cache hits are free) in {secs:.2f}s, {fake.calls - before} calls")
-        # rate limit: three searches back to back without a token must never be refused with something to show
+        # rate limit: three searches back to back on the tight limit must never be refused with something to show
         for n in range(3):
             items, secs, end = d.search({"genre": "Funk / Soul", "decade": "1970s"})
             check(len(items) > 0 or end.startswith("ERROR"), f"search {n + 3}: {len(items)} results, {end.split(chr(9))[0]}")
@@ -198,6 +202,29 @@ def test_refill():
         check(not ({i[1] for i in first} & {i[1] for i in second}), "no release repeated")
         third, secs3, _ = d.search({"style": "Jazz-Funk"})          # new filters: the refill's results are not used
         check(len(third) >= 8, f"filter change starts afresh ({len(third)} results in {secs3:.2f}s)")
+        d.quit()
+    finally:
+        srv.shutdown()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_token():
+    print("Discogs token")
+    work = tempfile.mkdtemp()
+    fake, srv, base = serve(60)
+    try:
+        d = Daemon(DAEMON, base, work, token="")
+        items, secs, end = d.search({"style": "Soul"})
+        check(not items and end == "ERROR\tDiscogs needs a token, see the README" and fake.calls == 0,
+              "no token: says so, without calling Discogs")
+        with open(d.token_file, "w", encoding="utf-8-sig") as f:
+            f.write("# my token\n\nbad\n")
+        items, secs, end = d.search({"style": "Soul"})
+        check(not items and "rejected the token (HTTP 401)" in end, "a wrong token: rejected")
+        with open(d.token_file, "w") as f:
+            f.write("  good \r\n")
+        items, secs, end = d.search({"style": "Soul"})
+        check(len(items) > 0 and end.startswith("SEARCH_END"), f"discogs_token.txt corrected while running: {len(items)} results, no restart")
         d.quit()
     finally:
         srv.shutdown()
@@ -246,6 +273,7 @@ def test_resolver():
 if __name__ == "__main__":
     test_search_and_cache()
     test_refill()
+    test_token()
     test_resolver()
     if "--compare" in sys.argv:
         ref = sys.argv[sys.argv.index("--compare") + 1]

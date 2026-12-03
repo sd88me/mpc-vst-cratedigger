@@ -85,10 +85,14 @@ List your channels in `channels.txt` in the plugin folder (next to `plugin.json`
 playlist link, and optionally a name after a `|`. See `channels.example.txt`. The CHANNEL selector steps through them. A channel's newest 500
 uploads load in the background on the first search (it may say "Still loading the channel": press SEARCH again).
 
-### Discogs token (optional, recommended)
-Crate Digger works without a token (Discogs allows 25 requests a minute per device). A free personal access token from
-[discogs.com/settings/developers](https://www.discogs.com/settings/developers) raises that to 60. Put it in
-`/data/UserData/schwung/config/webstream_providers.json` on the device:
+### Discogs token (needed for Discogs search)
+Discogs refuses requests without authentication, so Discogs search needs your own token (YouTube and channel search don't).
+1. Sign in at [discogs.com/settings/developers](https://www.discogs.com/settings/developers) and generate a personal access token (free).
+2. Save it in a text file named `discogs_token.txt` in the plugin folder (next to `plugin.json`), the token alone on one line.
+3. Press **SEARCH** again. No restart is needed.
+
+The file is kept when the installer upgrades the plugin. Keep the token private: leave the file out of anything you share. A token set
+earlier in `/data/UserData/schwung/config/webstream_providers.json` still works:
 ```json
 { "providers": { "cratedig": { "token": "YOUR_DISCOGS_PERSONAL_TOKEN" } } }
 ```

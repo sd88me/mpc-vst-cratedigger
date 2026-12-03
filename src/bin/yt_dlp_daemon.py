@@ -393,6 +393,35 @@ def read_module_secret(key: str) -> str:
         return ""
 
 
+def read_token_file(path: str) -> str:
+    """The first line of a user's token file that isn't blank or a # comment. Returns "" when there is no file."""
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:      # -sig: Windows Notepad may write a BOM
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    return line
+    except Exception:
+        pass
+    return ""
+
+
+def find_discogs_token() -> str:
+    """The user's Discogs token, which the API requires. In order: the Schwung manager's secret, discogs_token.txt in the plugin
+    folder (the plugin names it in CRATEDIG_TOKEN_FILE), the provider config file, the DISCOGS_TOKEN environment variable."""
+    token = read_module_secret("discogs_token")
+    if not token and os.environ.get("CRATEDIG_TOKEN_FILE"):
+        token = read_token_file(os.environ["CRATEDIG_TOKEN_FILE"])
+    if not token:
+        block = config_provider_block(load_provider_config(), "cratedig")
+        for k in ("token", "api_key"):
+            v = block.get(k)
+            if isinstance(v, str) and v.strip():
+                token = v.strip()
+                break
+    return token or os.environ.get("DISCOGS_TOKEN", "").strip()
+
+
 def config_provider_block(config: dict, provider: str):
     if not isinstance(config, dict):
         return {}
@@ -872,6 +901,7 @@ def describe_error(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+NO_TOKEN_MESSAGE = "Discogs needs a token, see the README"   # fits the plugin's status line
 DISCOGS_BASE = os.environ.get("CRATEDIG_DISCOGS_BASE", "https://api.discogs.com")   # the tests point this at a local fake
 OEMBED_BASE = os.environ.get("CRATEDIG_OEMBED_BASE", "https://www.youtube.com")      # likewise
 
@@ -1111,6 +1141,12 @@ class CrateDigSession:
         self.ready_key = ""
         self.refill_thread = None
         self.refill_stop = threading.Event()
+
+    def set_token(self, token: str) -> None:
+        """A token added or changed while the daemon runs: the next calls use it, no MPC restart."""
+        if token != self.token:
+            self.token = token
+            self.client = DiscogsClient(DISCOGS_BASE, token, self.USER_AGENT)
 
     def _request(self, path: str, params: dict = None) -> dict:
         return self.client.get(path, params)
@@ -1527,6 +1563,11 @@ def discogs_search(session: CrateDigSession, count_text: str) -> None:
         count = 1
     if count > 16:   # 2 full pages of the plugin's 8-row results list (was capped at 5: only
         count = 16   # ever filled 1 page, and the page stepper always read "1/1")
+
+    session.set_token(find_discogs_token())
+    if not session.token:                      # Discogs refuses every call without one: say so rather than ask
+        write_fields("ERROR", NO_TOKEN_MESSAGE)
+        return
 
     releases = session.take_ready(count)       # found in the background since the last search: no wait for these
     try:
@@ -1969,19 +2010,7 @@ def main() -> int:
     RESOLVER = Resolver(yt_dlp_mod)
     samplette = SampletteSession()
     config = load_provider_config()
-    # Schwung-manager managed secret takes precedence, then legacy provider
-    # config file, then env var.
-    discogs_token = read_module_secret("discogs_token")
-    if not discogs_token:
-        block = config_provider_block(config, "cratedig")
-        for k in ("token", "api_key"):
-            v = block.get(k)
-            if isinstance(v, str) and v.strip():
-                discogs_token = v.strip()
-                break
-    if not discogs_token:
-        discogs_token = os.environ.get("DISCOGS_TOKEN", "").strip()
-    cratedig = CrateDigSession(token=discogs_token)
+    cratedig = CrateDigSession(token=find_discogs_token())
 
     write_fields("READY")
 

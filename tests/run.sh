@@ -14,4 +14,6 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/b -v "$SDK":/sdk:ro -w /b crat
   g++ $S -o build/test/ctest build/test/core.o build/test/plugin.o build/test/host_test.o -ldl -lpthread -lm
   ./build/test/ctest
   g++ $S -std=c++17 -Wall -Wextra -Isrc/sdk tests/engine_modes_test.cpp -o build/test/modes_test
-  ./build/test/modes_test' 2>&1 | tail -${TAIL:-60}
+  ./build/test/modes_test
+  gcc $S -std=gnu11 -DYT_POSIX_SPAWN -Isrc/include -Isrc/dsp tests/token_env_test.c -o build/test/token_test -ldl -lpthread -lm
+  ./build/test/token_test' 2>&1 | tail -${TAIL:-60}

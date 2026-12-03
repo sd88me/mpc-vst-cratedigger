@@ -45,11 +45,21 @@
 #include <spawn.h>
 extern char **environ;
 
+/* "CRATEDIG_TOKEN_FILE=<path>" for the children: the daemon reads the user's Discogs token there. Given by the host before it creates
+ * an instance, rather than with setenv(), which is not safe inside MPC's threads. */
+static char yt_token_env[1100];
+
+void yt_set_token_file(const char *path) {
+    snprintf(yt_token_env, sizeof(yt_token_env), "CRATEDIG_TOKEN_FILE=%s", path);
+}
+
 static char **yt_child_env(void) {
     static char *env[512];
     int n = 0;
-    for (char **e = environ; e && *e && n < 511; e++)
-        if (strncmp(*e, "LD_PRELOAD=", 11) != 0) env[n++] = *e;
+    for (char **e = environ; e && *e && n < 510; e++)
+        if (strncmp(*e, "LD_PRELOAD=", 11) != 0 && !(yt_token_env[0] && strncmp(*e, "CRATEDIG_TOKEN_FILE=", 20) == 0))
+            env[n++] = *e;
+    if (yt_token_env[0]) env[n++] = yt_token_env;
     env[n] = NULL;
     return env;
 }
