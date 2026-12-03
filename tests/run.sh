@@ -12,4 +12,6 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/b -v "$SDK":/sdk:ro -w /b crat
   g++ $S -std=c++17 -DCD_TEST -I/sdk/framework -Isrc -Isrc/include -Isrc/dsp -Isrc/sdk -c src/sdk/CrateDiggerPlugin.cpp -o build/test/plugin.o
   g++ $S -std=c++17 -Isrc -Isrc/sdk -c tests/host_test.cpp -o build/test/host_test.o
   g++ $S -o build/test/ctest build/test/core.o build/test/plugin.o build/test/host_test.o -ldl -lpthread -lm
-  ./build/test/ctest' 2>&1 | tail -${TAIL:-60}
+  ./build/test/ctest
+  g++ $S -std=c++17 -Wall -Wextra -Isrc/sdk tests/engine_modes_test.cpp -o build/test/modes_test
+  ./build/test/modes_test' 2>&1 | tail -${TAIL:-60}

@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 #include "plugin_api_v1.h"
+#include "engine_modes.h"
 #include "cratedig_tables.h"
 #include "params_gen.h"
 #include "varispeed.h"
@@ -579,15 +580,27 @@ static std::string locate_engine(std::string &error, bool &legacy) {
     const std::string src = mpc::contentPath("engine");
     if (!exists(src)) { error = "ENGINE MISSING"; return ""; }
     if (can_run(src)) return src;
+    LOG("the engine bundle in %s cannot run: %s\n", src.c_str(), engine_problem(src).c_str());
+    /* An installer that unpacked without file modes leaves the programs at 0644: put the exec bits back where the bundle is (it then runs
+     * from there, no copy), a drive that ignores chmod or is mounted noexec stays unrunnable and takes the copy below. */
+    if (int n = restore_engine_modes(src)) {
+        LOG("restored the exec bit on %d engine files in %s\n", n, src.c_str());
+        if (can_run(src)) return src;
+    }
     /* The plugin's drive cannot run programs (exFAT): keep a copy where it can. Stamped, so a new plugin version replaces it. */
     char stamp[32];
     std::snprintf(stamp, sizeof stamp, "engine-%d", CD_VERSION);
     for (const char *base : {"/sdcard/vst/.cd-sdk", "/data/cratedigger", "/tmp/cratedigger"}) {
         std::string dest = std::string(base) + "/" + stamp;
         if (can_run(dest)) return dest;
-        if (!run({"mkdir", "-p", dest})) continue;
+        if (!run({"mkdir", "-p", dest})) { LOG("cannot create %s\n", dest.c_str()); continue; }
         LOG("copying the engine bundle from %s to %s\n", src.c_str(), dest.c_str());
-        if (run({"cp", "-a", src + "/.", dest}) && can_run(dest)) return dest;
+        if (!run({"cp", "-a", src + "/.", dest})) LOG("copying to %s failed\n", dest.c_str());
+        else {
+            restore_engine_modes(dest);   /* cp -a keeps whatever modes the source had */
+            if (can_run(dest)) return dest;
+            LOG("the copy in %s cannot run: %s\n", dest.c_str(), engine_problem(dest).c_str());
+        }
         run({"rm", "-rf", dest});
     }
     error = "ENGINE NOT RUNNABLE";

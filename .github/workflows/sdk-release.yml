@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version, e.g. 2.2.1 (written into plugin.json for this build)
+        description: Version, e.g. 2.2.2, with docs/RELEASE-NOTES-<version>.md (written into plugin.json for this build)
         required: true
       dry_run:
         description: Zips as run artifacts only, no draft release
@@ -86,7 +86,6 @@ jobs:
         if: ${{ !inputs.dry_run }}
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --title "Crate Digger $VERSION" \
-              --notes "Crate Digger $VERSION: relicensed to GPL-3.0-or-later (the streaming core stays under Charles Vestal's MIT licence, see UPSTREAM_LICENSE.txt). No functional changes. Install steps are in INSTALL.txt in each package."
+            gh release create "$TAG" --draft --title "Crate Digger $VERSION" --notes-file "docs/RELEASE-NOTES-$VERSION.md"
           fi
           gh release upload "$TAG" dist/*.zip --clobber

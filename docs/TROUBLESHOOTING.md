@@ -18,7 +18,7 @@ The engine is the yt-dlp, Python and ffmpeg bundle in the plugin folder's `engin
 |---|---|---|
 | `PREPARING ENGINE` | The engine is starting. The first time after an install or upgrade, the plugin may copy the engine to internal storage, which can take a few seconds | Wait. If it stays for more than a minute, restart the MPC |
 | `ENGINE MISSING` | The plugin folder has no `engine` folder, or `engine/bin/yt-dlp` isn't in it | The copy was incomplete. Replace the whole plugin folder with a fresh one from the release zip |
-| `ENGINE NOT RUNNABLE` | The engine is there, but the device won't run programs from the plugin's drive (an exFAT SD card or USB drive can't), and the plugin couldn't copy it anywhere that can. It tries `/sdcard/vst/.cd-sdk`, `/data/cratedigger` and `/tmp/cratedigger` | Free some space on internal storage and restart the MPC. If it repeats, report it with `/tmp/cratedigger_vst.log` (see below) |
+| `ENGINE NOT RUNNABLE` | The engine is there but can't be run, and the plugin couldn't make a runnable copy. Two causes: the installer left the engine's programs without their execute bit (the plugin now restores it by itself, and logs `is not executable (mode 0644)` if it can't), or the plugin's drive can't run programs (an exFAT SD card or USB drive) and the copy to `/sdcard/vst/.cd-sdk`, `/data/cratedigger` or `/tmp/cratedigger` failed | Restart the MPC. If it repeats, report it with `/tmp/cratedigger_vst.log` (see below), which says why each step failed. Meanwhile, over SSH: `chmod -R u+rx "<plugin folder>/Content/engine/bin"` |
 | `ENGINE API MISSING` / `ENGINE FAILED TO START` | The engine was found but didn't start | Restart the MPC. If it repeats, report it with `/tmp/cratedigger_vst.log` |
 
 ### STATUS: playback
