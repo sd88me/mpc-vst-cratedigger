@@ -355,21 +355,6 @@ def resolve_request_ytdlp(yt_dlp_mod, provider: str, source_url: str) -> None:
     write_fields("RESOLVE_OK", *resolver.resolve(provider, source_url))
 
 
-def load_provider_config() -> dict:
-    path = os.environ.get(
-        "WEBSTREAM_PROVIDER_CONFIG",
-        "/data/UserData/schwung/config/webstream_providers.json",
-    )
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
-    return {}
-
-
 def module_dir() -> str:
     # The daemon runs from <module_dir>/bin/yt_dlp_daemon.py, so the module
     # directory is two levels up. An env override keeps this testable.
@@ -377,20 +362,6 @@ def module_dir() -> str:
     if override:
         return override
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def read_module_secret(key: str) -> str:
-    """Read a schwung-manager managed secret from <module_dir>/secrets/<key>.txt.
-
-    The schwung manager writes password-type settings (declared in
-    settings-schema.json) to this location, mode 0600. Returns "" when absent.
-    """
-    try:
-        path = os.path.join(module_dir(), "secrets", f"{key}.txt")
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read().strip()
-    except Exception:
-        return ""
 
 
 def read_token_file(path: str) -> str:
@@ -406,66 +377,56 @@ def read_token_file(path: str) -> str:
     return ""
 
 
+# Up to 2.2.2 a token was set in the config file of schwung-webstream, the Ableton Move module this engine was ported from.
+# It is read only to carry an existing token over to discogs_token.txt.
+OLD_CONFIG = os.environ.get("CRATEDIG_OLD_CONFIG", "/data/UserData/schwung/config/webstream_providers.json")
+
+
+def read_old_token() -> str:
+    try:
+        with open(OLD_CONFIG, "r", encoding="utf-8-sig") as f:
+            config = json.load(f)
+        providers = config.get("providers")
+        block = providers.get("cratedig") if isinstance(providers, dict) else None
+        if not isinstance(block, dict):
+            block = config.get("cratedig")
+        for key in ("token", "api_key"):
+            value = block.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def save_token_file(path: str, token: str) -> None:
+    """Writes a new token file; an existing one is never touched. A folder that can't be written only means the old file is
+    read again next time."""
+    if os.path.exists(path):
+        return
+    try:
+        fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(token + "\n")
+        os.replace(path + ".new", path)
+    except OSError:
+        pass
+
+
 def find_discogs_token() -> str:
-    """The user's Discogs token, which the API requires. In order: the Schwung manager's secret, discogs_token.txt in the plugin
-    folder (the plugin names it in CRATEDIG_TOKEN_FILE), the provider config file, the DISCOGS_TOKEN environment variable."""
-    token = read_module_secret("discogs_token")
-    if not token and os.environ.get("CRATEDIG_TOKEN_FILE"):
-        token = read_token_file(os.environ["CRATEDIG_TOKEN_FILE"])
+    """The user's Discogs token, which the API requires: discogs_token.txt in the plugin folder (the plugin names it in
+    CRATEDIG_TOKEN_FILE). Without one, a token set up for an earlier version is used and copied there; last, DISCOGS_TOKEN."""
+    path = os.environ.get("CRATEDIG_TOKEN_FILE", "")
+    token = read_token_file(path) if path else ""
     if not token:
-        block = config_provider_block(load_provider_config(), "cratedig")
-        for k in ("token", "api_key"):
-            v = block.get(k)
-            if isinstance(v, str) and v.strip():
-                token = v.strip()
-                break
+        token = read_old_token()
+        if token and path:
+            save_token_file(path, token)
     return token or os.environ.get("DISCOGS_TOKEN", "").strip()
 
 
-def config_provider_block(config: dict, provider: str):
-    if not isinstance(config, dict):
-        return {}
-    providers = config.get("providers")
-    if isinstance(providers, dict):
-        block = providers.get(provider)
-        if isinstance(block, dict):
-            return block
-    direct = config.get(provider)
-    if isinstance(direct, dict):
-        return direct
-    return {}
-
-
-def provider_is_enabled(provider: str, config: dict) -> bool:
-    block = config_provider_block(config, provider)
-    enabled = block.get("enabled")
-    if isinstance(enabled, bool):
-        return enabled
-    return True
-
-
-def freesound_api_key(config: dict) -> str:
-    # Schwung-manager managed secret takes precedence, then env var, then the
-    # legacy provider config file.
-    secret = read_module_secret("freesound_api_key")
-    if secret:
-        return secret
-
-    env_key = os.environ.get("FREESOUND_API_KEY") or os.environ.get("FREESOUND_TOKEN")
-    if env_key:
-        return env_key.strip()
-
-    block = config_provider_block(config, "freesound")
-    for key in ("api_key", "token"):
-        value = block.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-
-    flat = config.get("freesound_api_key")
-    if isinstance(flat, str) and flat.strip():
-        return flat.strip()
-
-    return ""
+def freesound_api_key() -> str:
+    return (os.environ.get("FREESOUND_API_KEY") or os.environ.get("FREESOUND_TOKEN") or "").strip()
 
 
 def http_json(url: str, timeout: int = 20):
@@ -507,10 +468,10 @@ def extract_freesound_id(source: str) -> str:
     return ""
 
 
-def search_request_freesound(limit_text: str, query: str, config: dict) -> None:
-    key = freesound_api_key(config)
+def search_request_freesound(limit_text: str, query: str) -> None:
+    key = freesound_api_key()
     if not key:
-        raise RuntimeError("freesound API key missing (set FREESOUND_API_KEY or config)")
+        raise RuntimeError("freesound API key missing (set FREESOUND_API_KEY)")
 
     try:
         limit = int(limit_text)
@@ -551,10 +512,10 @@ def search_request_freesound(limit_text: str, query: str, config: dict) -> None:
     write_fields("SEARCH_END", str(count))
 
 
-def resolve_request_freesound(source_url: str, config: dict) -> None:
-    key = freesound_api_key(config)
+def resolve_request_freesound(source_url: str) -> None:
+    key = freesound_api_key()
     if not key:
-        raise RuntimeError("freesound API key missing (set FREESOUND_API_KEY or config)")
+        raise RuntimeError("freesound API key missing (set FREESOUND_API_KEY)")
 
     sid = extract_freesound_id(source_url)
     if not sid:
@@ -733,15 +694,12 @@ def resolve_request_archive(source_url: str) -> None:
 
 def search_request(yt_dlp_mod, provider: str, limit_text: str, query: str) -> None:
     provider = normalize_provider(provider)
-    config = load_provider_config()
-    if not provider_is_enabled(provider, config):
-        raise RuntimeError(f"provider disabled: {provider}")
 
     if provider in ("youtube", "soundcloud"):
         search_request_ytdlp(yt_dlp_mod, provider, limit_text, query)
         return
     if provider == "freesound":
-        search_request_freesound(limit_text, query, config)
+        search_request_freesound(limit_text, query)
         return
     if provider == "archive":
         search_request_archive(limit_text, query)
@@ -752,15 +710,12 @@ def search_request(yt_dlp_mod, provider: str, limit_text: str, query: str) -> No
 
 def resolve_request(yt_dlp_mod, provider: str, source_url: str) -> None:
     provider = normalize_provider(provider)
-    config = load_provider_config()
-    if not provider_is_enabled(provider, config):
-        raise RuntimeError(f"provider disabled: {provider}")
 
     if provider in ("youtube", "soundcloud"):
         resolve_request_ytdlp(yt_dlp_mod, provider, source_url)
         return
     if provider == "freesound":
-        resolve_request_freesound(source_url, config)
+        resolve_request_freesound(source_url)
         return
     if provider == "archive":
         resolve_request_archive(source_url)
@@ -1112,7 +1067,7 @@ class ReleaseCache:
 
 class CrateDigSession:
     MAX_EXCLUDE_IDS = 200
-    USER_AGENT = "SchwungWebstream/1.0 +https://github.com/charlesvestal/schwung-webstream"
+    USER_AGENT = "CrateDigger/2.2 +https://github.com/sd88me/mpc-vst-cratedigger"
     WORKERS = 4             # release lookups in flight at once
     FG_RESERVE = 2          # calls a search leaves spare in Discogs' window once it has something to show
     MAX_PAGE_FETCHES = 3    # 100 entries/page, 3 pages = 300 candidates
@@ -2009,7 +1964,6 @@ def main() -> int:
     _YT = yt_dlp_mod
     RESOLVER = Resolver(yt_dlp_mod)
     samplette = SampletteSession()
-    config = load_provider_config()
     cratedig = CrateDigSession(token=find_discogs_token())
 
     write_fields("READY")

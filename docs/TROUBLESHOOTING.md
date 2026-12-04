@@ -82,12 +82,8 @@ track that simply played to the end shows `TRACK ENDED`.
 Discogs search needs one. Generate a free personal access token at <https://www.discogs.com/settings/developers> and save it,
 alone on one line, as `discogs_token.txt` in the plugin folder (next to `plugin.json`). Then press SEARCH again.
 
-On 2.2.2 and earlier, which say `DISCOGS REJECTED THE TOKEN (HTTP 401)` when there is no token at all, put it in
-`/data/UserData/schwung/config/webstream_providers.json` instead (create the folder if needed) and restart the MPC:
-
-```json
-{ "providers": { "cratedig": { "token": "YOUR_DISCOGS_PERSONAL_TOKEN" } } }
-```
+A token set up for 2.2.2 or earlier is copied into that file by the first Discogs search. Versions before 2.2.3 don't read
+`discogs_token.txt` and say `DISCOGS REJECTED THE TOKEN (HTTP 401)` when there is no token at all: update the plugin.
 
 ### 2. Check the runtime log
 

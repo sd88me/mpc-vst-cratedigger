@@ -97,11 +97,13 @@ class Daemon:
     def __init__(self, path, base, work, token="t"):
         mod = os.path.join(work, "module")
         os.makedirs(os.path.join(mod, "secrets"), exist_ok=True)
-        if token:
-            open(os.path.join(mod, "secrets", "discogs_token.txt"), "w").write(token)
         self.token_file = os.path.join(work, "discogs_token.txt")
+        self.old_config = os.path.join(work, "webstream_providers.json")
+        if token:
+            for p in (self.token_file, os.path.join(mod, "secrets", "discogs_token.txt")):   # the second: older daemons, --compare
+                open(p, "w").write(token)
         env = dict(os.environ, CRATEDIG_TOKEN_FILE=self.token_file, DISCOGS_TOKEN="", CRATEDIG_DISCOGS_BASE=base, CRATEDIG_OEMBED_BASE=base, CRATEDIG_CACHE_DIR=os.path.join(work, "cache"),
-                   WEBSTREAM_MODULE_DIR=mod, WEBSTREAM_PROVIDER_CONFIG=os.path.join(work, "none.json"))
+                   WEBSTREAM_MODULE_DIR=mod, CRATEDIG_OLD_CONFIG=self.old_config, WEBSTREAM_PROVIDER_CONFIG=self.old_config)
         self.p = subprocess.Popen([sys.executable, "-I", path, os.path.join(work, "no-yt-dlp")], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, env=env, cwd=work)
         assert self.p.stdout.readline().strip() == "READY"
@@ -231,6 +233,32 @@ def test_token():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def test_old_token():
+    print("a token set up for 2.2.2 or earlier")
+    work = tempfile.mkdtemp()
+    fake, srv, base = serve(60)
+    try:
+        d = Daemon(DAEMON, base, work, token="")
+        with open(d.old_config, "w") as f:
+            json.dump({"providers": {"cratedig": {"token": "old-one"}}}, f)
+        items, secs, end = d.search({"style": "Soul"})
+        check(len(items) > 0, f"still works ({len(items)} results)")
+        check(open(d.token_file).read() == "old-one\n" and os.stat(d.token_file).st_mode & 0o77 == 0,
+              "copied into discogs_token.txt, readable by its owner only")
+        with open(d.token_file, "w") as f:
+            f.write("bad\n")
+        items, secs, end = d.search({"style": "Jazz-Funk"})
+        check("rejected the token (HTTP 401)" in end, "discogs_token.txt wins over the old file")
+        with open(d.token_file, "w") as f:
+            f.write("# nothing yet\n")
+        d.search({"style": "Funk"})
+        check(open(d.token_file).read() == "# nothing yet\n", "an existing discogs_token.txt is never overwritten")
+        d.quit()
+    finally:
+        srv.shutdown()
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def test_resolver():
     print("PREPARE / RESOLVE")
     sys.path.insert(0, os.path.dirname(DAEMON))
@@ -274,6 +302,7 @@ if __name__ == "__main__":
     test_search_and_cache()
     test_refill()
     test_token()
+    test_old_token()
     test_resolver()
     if "--compare" in sys.argv:
         ref = sys.argv[sys.argv.index("--compare") + 1]

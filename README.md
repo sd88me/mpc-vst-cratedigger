@@ -91,11 +91,8 @@ Discogs refuses requests without authentication, so Discogs search needs your ow
 2. Save it in a text file named `discogs_token.txt` in the plugin folder (next to `plugin.json`), the token alone on one line.
 3. Press **SEARCH** again. No restart is needed.
 
-The file is kept when the installer upgrades the plugin. Keep the token private: leave the file out of anything you share. A token set
-earlier in `/data/UserData/schwung/config/webstream_providers.json` still works:
-```json
-{ "providers": { "cratedig": { "token": "YOUR_DISCOGS_PERSONAL_TOKEN" } } }
-```
+The file is kept when the installer upgrades the plugin. Keep the token private: leave the file out of anything you share. If you
+set up a token for version 2.2.2 or earlier, there is nothing to do: the first Discogs search copies it into `discogs_token.txt`.
 
 ## Troubleshooting
 The SEARCH and STATUS lines say what went wrong. Every message is listed in
