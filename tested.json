@@ -61,5 +61,7 @@
   {"version": "2.2.3", "device": "Akai MPC Live III (Gen2)", "firmware": "3.10.1", "date": "2026-12-04",
     "note": "Dry-run build (aarch64) with the same code as the release, installed over 2.2.1 with its install.sh: channels.txt and the deck look were kept, a token in the old config file was copied into discogs_token.txt, Discogs search returned 16 results and a track played."},
   {"version": "2.2.3", "device": "Akai Force", "firmware": "3.10.1", "date": "2026-12-04",
-    "note": "Earlier 2.2.3 dry-run build (armv7), not the final release: without a token the screen asked for one; after adding discogs_token.txt, Discogs search returned 16 results without a restart, a track played and the token survived a reinstall. Copying an old config token and keeping the look setting were not tested here."}
+    "note": "Earlier 2.2.3 dry-run build (armv7), not the final release: without a token the screen asked for one; after adding discogs_token.txt, Discogs search returned 16 results without a restart, a track played and the token survived a reinstall. Copying an old config token and keeping the look setting were not tested here."},
+  {"version": "2.2.4", "device": "Akai MPC Live III (Gen2)", "firmware": "3.10.1", "date": "2026-12-04",
+    "note": "Test build (aarch64) with the release's code, swapped into an installed 2.2.3: Discogs search, tracks streamed directly through the lookup proxy, a 2:48 track played to its end with no fallback, skipping back restarted the stream. The release's installer was run on the unit in test mode only."}
 ]
