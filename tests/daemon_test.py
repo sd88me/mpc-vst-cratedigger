@@ -286,6 +286,70 @@ def test_old_token():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def test_lookup_proxy():
+    print("an ffmpeg that can't look up names")
+    sys.path.insert(0, os.path.dirname(DAEMON))
+    import socket
+    import yt_dlp_daemon as D
+    work = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(work, "bin"))
+        ffmpeg = os.path.join(work, "bin", "ffmpeg")
+
+        def fake_ffmpeg(says):
+            with open(ffmpeg, "w") as f:
+                f.write(f"#!/bin/sh\necho '{says}' >&2\nexit 1\n")
+            os.chmod(ffmpeg, 0o755)
+            D._proxy = None
+
+        os.environ["WEBSTREAM_MODULE_DIR"] = work
+        fake_ffmpeg("[tcp] Connection to tcp://localhost:9 failed: Connection refused")
+        check(D.ffmpeg_proxy("https://media.example/a") == "", "an ffmpeg that resolves gets no proxy")
+        fake_ffmpeg("[tcp] Failed to resolve hostname localhost: System error")
+        check(D.ffmpeg_proxy("http://media.example/a") == "", "nor does a plain http URL")
+        proxy = D.ffmpeg_proxy("https://media.example/a")
+        check(proxy.startswith("http://127.0.0.1:") and D.ffmpeg_proxy("https://media.example/b") == proxy,
+              f"one that can't gets one ({proxy})")
+
+        echo = socket.socket()
+        echo.bind(("127.0.0.1", 0))
+        echo.listen(1)
+
+        def serve_echo():
+            c, _ = echo.accept()
+            while True:
+                data = c.recv(65536)
+                if not data:
+                    break
+                c.sendall(data)
+            c.close()
+
+        threading.Thread(target=serve_echo, daemon=True).start()
+        port = int(proxy.rsplit(":", 1)[1])
+        c = socket.create_connection(("127.0.0.1", port), 5)
+        c.sendall(f"CONNECT localhost:{echo.getsockname()[1]} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        reply = b""
+        while b"\r\n\r\n" not in reply:
+            reply += c.recv(100)
+        check(reply.startswith(b"HTTP/1.1 200"), "CONNECT by name is answered")
+        blob = os.urandom(300000)
+        threading.Thread(target=c.sendall, args=(blob,), daemon=True).start()
+        got = b""
+        while len(got) < len(blob):
+            got += c.recv(65536)
+        check(got == blob, f"bytes pass both ways unchanged ({len(got)})")
+        c.close()
+        c = socket.create_connection(("127.0.0.1", port), 5)
+        c.sendall(b"GET http://example.com/ HTTP/1.1\r\n\r\n")
+        check(c.recv(100).startswith(b"HTTP/1.1 405"), "anything but CONNECT is refused")
+        c.close()
+        echo.close()
+    finally:
+        os.environ.pop("WEBSTREAM_MODULE_DIR", None)
+        D._proxy = None
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def test_resolver():
     print("PREPARE / RESOLVE")
     sys.path.insert(0, os.path.dirname(DAEMON))
@@ -331,6 +395,7 @@ if __name__ == "__main__":
     test_header_order()
     test_token()
     test_old_token()
+    test_lookup_proxy()
     test_resolver()
     if "--compare" in sys.argv:
         ref = sys.argv[sys.argv.index("--compare") + 1]

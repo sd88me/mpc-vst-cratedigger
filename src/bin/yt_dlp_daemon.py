@@ -6,6 +6,8 @@ import json
 import os
 import random
 import re
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -350,9 +352,119 @@ class Resolver:
 RESOLVER = None   # set in main()
 
 
+# ---- name lookups for ffmpeg ------------------------------------------------------------------------------------------
+# The bundled static ffmpeg cannot look up host names on some units (Live III, MPC OS 3.10.1: "Failed to resolve hostname
+# ...: System error"), so a stream URL failed at once and every track went through the slow yt-dlp pipe. Python can. On such
+# a unit ffmpeg gets a proxy on 127.0.0.1 that only looks the name up and passes bytes: TLS stays between ffmpeg and the server.
+_proxy_lock = threading.Lock()
+_proxy = None                # None: not looked at yet; "": ffmpeg does its own lookups; else the proxy's address
+
+
+def ffmpeg_looks_up_names(ffmpeg: str) -> bool:
+    """False when ffmpeg cannot even resolve localhost (needs no network). Anything else, a missing ffmpeg too, counts as True."""
+    try:
+        run = subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "http://localhost:9/",
+                              "-f", "null", "-"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    except Exception:
+        return True
+    return b"Failed to resolve hostname" not in run.stderr
+
+
+def _pipe(src, dst) -> None:
+    try:
+        while True:
+            data = src.recv(65536)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s in (src, dst):              # one side is done: wake the other direction too
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def _tunnel(client) -> None:
+    upstream = None
+    try:
+        client.settimeout(10)
+        head = b""
+        while b"\r\n\r\n" not in head and len(head) < 8192:
+            data = client.recv(4096)
+            if not data:
+                return
+            head += data
+        words = head.split(b"\r\n", 1)[0].decode("ascii", "replace").split()
+        if len(words) < 2 or words[0] != "CONNECT":
+            client.sendall(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
+            return
+        host, _, port = words[1].rpartition(":")
+        try:
+            upstream = socket.create_connection((host.strip("[]"), int(port)), 10)
+        except (OSError, ValueError) as exc:
+            chlog(f"lookup proxy: {host}: {exc}")
+            client.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        client.settimeout(None)            # no idle limit: a paused or well-buffered track reads nothing for minutes
+        upstream.settimeout(None)
+        back = threading.Thread(target=_pipe, args=(upstream, client), daemon=True)
+        back.start()
+        _pipe(client, upstream)
+        back.join()
+    except OSError:
+        pass
+    finally:
+        client.close()
+        if upstream is not None:
+            upstream.close()
+
+
+def start_lookup_proxy() -> str:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(8)
+
+    def accept():
+        while True:
+            try:
+                client, _ = server.accept()
+            except OSError:
+                time.sleep(1)
+                continue
+            threading.Thread(target=_tunnel, args=(client,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    return f"http://127.0.0.1:{server.getsockname()[1]}"
+
+
+def ffmpeg_proxy(media_url: str) -> str:
+    """The proxy ffmpeg needs for this stream URL, or "" (it can look names up itself, or the URL isn't https)."""
+    global _proxy
+    if not media_url.startswith("https://"):
+        return ""
+    with _proxy_lock:
+        if _proxy is None:
+            try:
+                _proxy = "" if ffmpeg_looks_up_names(os.path.join(module_dir(), "bin", "ffmpeg")) else start_lookup_proxy()
+            except OSError as exc:
+                chlog(f"lookup proxy not started: {exc}")
+                _proxy = ""
+            if _proxy:
+                chlog(f"ffmpeg can't look up names here: streams go through {_proxy}")
+        return _proxy
+
+
+def write_resolved(media_url: str, user_agent: str = "", referer: str = "", title: str = "") -> None:
+    write_fields("RESOLVE_OK", media_url, user_agent, referer, title, ffmpeg_proxy(media_url))
+
+
 def resolve_request_ytdlp(yt_dlp_mod, provider: str, source_url: str) -> None:
     resolver = RESOLVER if RESOLVER is not None else Resolver(yt_dlp_mod)
-    write_fields("RESOLVE_OK", *resolver.resolve(provider, source_url))
+    write_resolved(*resolver.resolve(provider, source_url))
 
 
 def module_dir() -> str:
@@ -541,7 +653,7 @@ def resolve_request_freesound(source_url: str) -> None:
     if not media_url:
         raise RuntimeError("freesound preview url missing")
 
-    write_fields("RESOLVE_OK", media_url, "", "", "")
+    write_resolved(media_url)
 
 
 def extract_archive_identifier(source: str) -> str:
@@ -689,7 +801,7 @@ def resolve_request_archive(source_url: str) -> None:
         urllib.parse.quote(identifier),
         urllib.parse.quote(name, safe="/"),
     )
-    write_fields("RESOLVE_OK", media_url, "", "", "")
+    write_resolved(media_url)
 
 
 def search_request(yt_dlp_mod, provider: str, limit_text: str, query: str) -> None:
@@ -1902,7 +2014,6 @@ def parse_resolve_parts(parts: list):
 def download_request(yt_dlp_mod, provider: str, source: str, output_path: str, ffmpeg_path: str = "") -> None:
     """Download audio and convert to 16-bit 44.1kHz stereo WAV."""
     ensure_ytdlp(yt_dlp_mod)
-    import subprocess
     import glob as globmod
 
     provider = normalize_provider(provider)
