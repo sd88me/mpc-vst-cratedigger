@@ -8,4 +8,6 @@
 - **Upgrades keep your look.** The installer no longer drops the DECK LOOK choice (`cratedigger-skin.txt`).
 - A token already set in `webstream_providers.json` still works. YouTube and channel search need no token.
 
-Tested: offline only, against a fake Discogs. Not yet tested on a device or with a real token.
+Tested on an Akai Force (MPC OS 3.10.1) with a real Discogs token: the message without a token, a search right after adding
+`discogs_token.txt` (no restart), playback, and the token kept on reinstall. Keeping the look setting was tested with the installers
+on a PC only. 2.2.3 has not been tested on a Gen2 device.
