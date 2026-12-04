@@ -108,6 +108,7 @@ static pid_t yt_spawn(const char *path, char *const argv[], int in_fd, int out_f
 #define PROVIDER_MAX 24
 #define STREAM_URL_MAX 4096
 #define HTTP_HEADER_MAX 384
+#define PROXY_MAX 40
 #define DAEMON_LINE_MAX 4096
 #define DAEMON_START_TIMEOUT_MS 12000
 /* Longer than the daemon's own 20 s HTTP timeouts, so a slow Discogs/samplette gives a real error, not a plugin timeout
@@ -205,6 +206,9 @@ typedef struct {
     char resolved_media_url[STREAM_URL_MAX];
     char resolved_user_agent[HTTP_HEADER_MAX];
     char resolved_referer[HTTP_HEADER_MAX];
+    char resolved_proxy[PROXY_MAX];          /* for ffmpeg, where it can't look host names up itself (the daemon says) */
+    int resolved_duration_sec;               /* of the resolved URL; 0: unknown */
+    int active_duration_sec;                 /* the same, of the resolved stream now running */
     char resolve_error[256];
 
     float gain;
@@ -728,6 +732,15 @@ static bool sanitize_stream_url(const char *in, char *out, size_t out_len) {
     return j > 0;
 }
 
+/* The daemon's lookup proxy, rebuilt from its port number: nothing else is passed to the shell. */
+static void sanitize_local_proxy(const char *in, char *out, size_t out_len) {
+    unsigned port = 0;
+    if (!out || out_len == 0) return;
+    out[0] = '\0';
+    if (in && sscanf(in, "http://127.0.0.1:%u", &port) == 1 && port > 0 && port < 65536)
+        snprintf(out, out_len, "http://127.0.0.1:%u", port);
+}
+
 static bool sanitize_any_http_url(const char *in, char *out, size_t out_len) {
     size_t i;
     size_t j = 0;
@@ -1216,6 +1229,7 @@ static int start_stream_resolved(yt_instance_t *inst, const char *media_url) {
     char clean_url[STREAM_URL_MAX];
     char ua_flag[HTTP_HEADER_MAX + 32];
     char ref_flag[HTTP_HEADER_MAX + 32];
+    char proxy_env[PROXY_MAX + 32];
 
     if (!inst || !media_url || media_url[0] == '\0') {
         set_error(inst, "resolved media url missing");
@@ -1231,7 +1245,12 @@ static int start_stream_resolved(yt_instance_t *inst, const char *media_url) {
 
     ua_flag[0] = '\0';
     ref_flag[0] = '\0';
+    proxy_env[0] = '\0';
     pthread_mutex_lock(&inst->resolve_mutex);
+    inst->active_duration_sec = inst->resolved_duration_sec;
+    if (inst->resolved_proxy[0] != '\0') {
+        snprintf(proxy_env, sizeof(proxy_env), "export http_proxy=%s; ", inst->resolved_proxy);
+    }
     if (inst->resolved_user_agent[0] != '\0') {
         snprintf(ua_flag, sizeof(ua_flag), "-user_agent \"%s\" ", inst->resolved_user_agent);
     }
@@ -1251,12 +1270,13 @@ static int start_stream_resolved(yt_instance_t *inst, const char *media_url) {
 
         snprintf(cmd,
                  sizeof(cmd),
-                 "exec \"%s/bin/ffmpeg\" -hide_banner -loglevel warning "
+                 "%sexec \"%s/bin/ffmpeg\" -hide_banner -loglevel warning "
                  "%s%s%s"
                  "-probesize 128k -analyzeduration 0 "
                  "-i \"%s\" -vn -sn -dn "
                  "-af \"aresample=%d\" "
                  "-f s16le -ac 2 -ar %d pipe:1 2>/dev/null",
+                 proxy_env,
                  inst->module_dir,
                  ss_flag,
                  ua_flag,
@@ -1762,12 +1782,15 @@ static int resolve_stream_url_daemon(yt_instance_t *inst,
                                      size_t user_agent_len,
                                      char *referer,
                                      size_t referer_len,
+                                     char *proxy,
+                                     size_t proxy_len,
+                                     int *duration_sec,
                                      char *err,
                                      size_t err_len) {
     char clean_provider[PROVIDER_MAX];
     char req[STREAM_URL_MAX + PROVIDER_MAX + 16];
     char line[DAEMON_LINE_MAX];
-    char *fields[5];
+    char *fields[7];
     int field_count;
 
     if (!inst || !provider || !source_url || !media_url || media_url_len == 0) return -1;
@@ -1795,7 +1818,7 @@ static int resolve_stream_url_daemon(yt_instance_t *inst,
         return -1;
     }
 
-    field_count = split_tab_fields(line, fields, 5);
+    field_count = split_tab_fields(line, fields, 7);
     if (field_count >= 2 && strcmp(fields[0], "RESOLVE_OK") == 0) {
         if (!sanitize_any_http_url(fields[1], media_url, media_url_len)) {
             if (err && err_len > 0) snprintf(err, err_len, "daemon resolve url invalid");
@@ -1804,6 +1827,8 @@ static int resolve_stream_url_daemon(yt_instance_t *inst,
         }
         sanitize_header_text(field_count >= 3 ? fields[2] : "", user_agent, user_agent_len);
         sanitize_header_text(field_count >= 4 ? fields[3] : "", referer, referer_len);
+        sanitize_local_proxy(field_count >= 6 ? fields[5] : "", proxy, proxy_len);
+        if (duration_sec) *duration_sec = field_count >= 7 ? atoi(fields[6]) : 0;
         if (err && err_len > 0) err[0] = '\0';
         pthread_mutex_unlock(&inst->daemon_mutex);
         return 0;
@@ -1878,6 +1903,9 @@ static int resolve_stream_url(yt_instance_t *inst,
                               size_t user_agent_len,
                               char *referer,
                               size_t referer_len,
+                              char *proxy,
+                              size_t proxy_len,
+                              int *duration_sec,
                               char *err,
                               size_t err_len) {
     return resolve_stream_url_daemon(inst,
@@ -1889,6 +1917,9 @@ static int resolve_stream_url(yt_instance_t *inst,
                                      user_agent_len,
                                      referer,
                                      referer_len,
+                                     proxy,
+                                     proxy_len,
+                                     duration_sec,
                                      err,
                                      err_len);
 }
@@ -1900,6 +1931,8 @@ static void* resolve_thread_main(void *arg) {
     char media_url[STREAM_URL_MAX];
     char user_agent[HTTP_HEADER_MAX];
     char referer[HTTP_HEADER_MAX];
+    char proxy[PROXY_MAX];
+    int duration_sec = 0;
     char err[256];
     int rc;
     char log_msg[320];
@@ -1918,6 +1951,7 @@ static void* resolve_thread_main(void *arg) {
     media_url[0] = '\0';
     user_agent[0] = '\0';
     referer[0] = '\0';
+    proxy[0] = '\0';
     err[0] = '\0';
     {
         uint64_t resolve_start = now_ms();
@@ -1930,6 +1964,9 @@ static void* resolve_thread_main(void *arg) {
                                 sizeof(user_agent),
                                 referer,
                                 sizeof(referer),
+                                proxy,
+                                sizeof(proxy),
+                                &duration_sec,
                                 err,
                                 sizeof(err));
         snprintf(log_msg, sizeof(log_msg), "resolve_stream_url took %llums", (unsigned long long)(now_ms() - resolve_start));
@@ -1946,6 +1983,8 @@ static void* resolve_thread_main(void *arg) {
             snprintf(inst->resolved_media_url, sizeof(inst->resolved_media_url), "%s", media_url);
             snprintf(inst->resolved_user_agent, sizeof(inst->resolved_user_agent), "%s", user_agent);
             snprintf(inst->resolved_referer, sizeof(inst->resolved_referer), "%s", referer);
+            snprintf(inst->resolved_proxy, sizeof(inst->resolved_proxy), "%s", proxy);
+            inst->resolved_duration_sec = duration_sec;
             inst->resolve_error[0] = '\0';
         } else {
             inst->resolve_ready = false;
@@ -2090,6 +2129,15 @@ static void start_prefetch_next(yt_instance_t *inst) {
     pthread_mutex_unlock(&inst->prefetch_mutex);
 }
 
+/* The direct stream's ffmpeg ends the same way when it has sent the whole track and when the connection broke off. It is the
+ * whole track when what arrived reaches the length yt-dlp gave; the length is in whole seconds, hence the slack. Taking every
+ * end for a failure restarted each track through the fallback some 45 s before its end, with a gap. Unknown length: false. */
+#define STREAM_END_SLACK_SEC 5
+static bool resolved_stream_complete(const yt_instance_t *inst) {
+    uint64_t arrived_sec = (inst->base_abs + inst->write_abs) / ((uint64_t)MOVE_SAMPLE_RATE * 2);
+    return inst->active_duration_sec > 0 && arrived_sec + STREAM_END_SLACK_SEC >= (uint64_t)inst->active_duration_sec;
+}
+
 static void pump_pipe(yt_instance_t *inst) {
     uint8_t buf[4096];
     uint8_t merged[4100];
@@ -2136,6 +2184,7 @@ static void pump_pipe(yt_instance_t *inst) {
         if (n == 0) {
             if (inst->active_stream_resolved &&
                 !inst->resolved_fallback_attempted &&
+                !resolved_stream_complete(inst) &&
                 supports_legacy_fallback(inst)) {
                 /* Save playback position before clearing so fallback can seek */
                 set_resume_position(inst, track_pos_samples(inst));
