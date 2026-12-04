@@ -231,7 +231,7 @@ def search_request_ytdlp(yt_dlp_mod, provider: str, limit_text: str, query: str)
 
 
 def ytdlp_resolve_fields(yt_dlp_mod, provider: str, source_url: str) -> tuple:
-    """(media_url, user_agent, referer, title) of a source URL; raises with the reason when there is none."""
+    """(media_url, user_agent, referer, title, seconds) of a source URL; raises with the reason when there is none."""
     ensure_ytdlp(yt_dlp_mod)
 
     with yt_dlp_mod.YoutubeDL(create_ytdlp_resolve_opts(provider)) as ydl:
@@ -267,7 +267,11 @@ def ytdlp_resolve_fields(yt_dlp_mod, provider: str, source_url: str) -> tuple:
         user_agent = headers.get("User-Agent") or ""
         referer = headers.get("Referer") or ""
     title = clean_field(data.get("title") or "")
-    return (media_url, user_agent, referer, title)
+    try:
+        seconds = int(data.get("duration") or 0)
+    except (TypeError, ValueError):
+        seconds = 0
+    return (media_url, user_agent, referer, title, seconds)
 
 
 class Resolver:
@@ -458,8 +462,9 @@ def ffmpeg_proxy(media_url: str) -> str:
         return _proxy
 
 
-def write_resolved(media_url: str, user_agent: str = "", referer: str = "", title: str = "") -> None:
-    write_fields("RESOLVE_OK", media_url, user_agent, referer, title, ffmpeg_proxy(media_url))
+def write_resolved(media_url: str, user_agent: str = "", referer: str = "", title: str = "", seconds: int = 0) -> None:
+    """seconds is the track's length (0: unknown): the plugin tells a stream that finished from one that broke off by it."""
+    write_fields("RESOLVE_OK", media_url, user_agent, referer, title, ffmpeg_proxy(media_url), seconds)
 
 
 def resolve_request_ytdlp(yt_dlp_mod, provider: str, source_url: str) -> None:
