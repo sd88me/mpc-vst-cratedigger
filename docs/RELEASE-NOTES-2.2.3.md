@@ -10,6 +10,6 @@
   Discogs search. From then on that file is the one to edit.
 - YouTube and channel search need no token.
 
-Tested on an Akai Force (MPC OS 3.10.1) with a real Discogs token: the message without a token, a search right after adding
-`discogs_token.txt` (no restart), playback, and the token kept on reinstall. Keeping the look setting was tested with the installers
-on a PC only. 2.2.3 has not been tested on a Gen2 device.
+Tested with a real Discogs token. MPC Live III (MPC OS 3.10.1): upgrade from 2.2.1 with a token set the old way; it was copied into
+`discogs_token.txt`, the look and channel list were kept, and search and playback worked. Akai Force (MPC OS 3.10.1), on an earlier
+2.2.3 build: the message without a token, a search right after adding `discogs_token.txt`, playback, and the token kept on reinstall.
