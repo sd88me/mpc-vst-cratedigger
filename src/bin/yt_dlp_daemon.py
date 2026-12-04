@@ -906,6 +906,7 @@ class DiscogsClient:
     of a search's time on the MPC's CPU. Remembers the rate-limit headers Discogs sends with each answer, so a search can pace
     itself instead of running into a 429."""
     TIMEOUT = 10
+    SAME_BURST = 2.0      # seconds: lookups run in parallel and answer out of order
 
     def __init__(self, base: str, token: str, user_agent: str):
         parts = urllib.parse.urlsplit(base)
@@ -938,8 +939,11 @@ class DiscogsClient:
                 if limit:
                     self.limit = int(limit)
                 if remaining is not None:
-                    self.remaining = int(remaining)
-                    self.seen_at = time.monotonic()
+                    left, now = int(remaining), time.monotonic()
+                    # within one burst the lowest count is the true one: a late answer to an earlier call carries a higher one
+                    if self.remaining is None or left <= self.remaining or now - self.seen_at > self.SAME_BURST:
+                        self.remaining = left
+                        self.seen_at = now
         except ValueError:
             pass
 
