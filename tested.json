@@ -57,5 +57,9 @@
   {"version": "2.2.1", "device": "Akai MPC Live III (Gen2)", "firmware": "3.10", "date": "2026-11-24",
     "note": "Release zip installed on the unit from the draft release; loads, skin and sound checked."},
   {"version": "2.2.2", "device": "Akai Force", "firmware": "3.10.1", "date": "2026-12-03",
-   "note": "Release zip (armv7) installed with install.sh -t on a USB drive: YouTube search and playback. With the dry-run build of the same version: exec bits removed from the engine were restored (2.2.1 showed ENGINE NOT RUNNABLE), and the copy to internal storage worked (forced with a noexec mount). Discogs search not tested."}
+   "note": "Release zip (armv7) installed with install.sh -t on a USB drive: YouTube search and playback. With the dry-run build of the same version: exec bits removed from the engine were restored (2.2.1 showed ENGINE NOT RUNNABLE), and the copy to internal storage worked (forced with a noexec mount). Discogs search not tested."},
+  {"version": "2.2.3", "device": "Akai MPC Live III (Gen2)", "firmware": "3.10.1", "date": "2026-12-04",
+    "note": "Dry-run build (aarch64) with the same code as the release, installed over 2.2.1 with its install.sh: channels.txt and the deck look were kept, a token in the old config file was copied into discogs_token.txt, Discogs search returned 16 results and a track played."},
+  {"version": "2.2.3", "device": "Akai Force", "firmware": "3.10.1", "date": "2026-12-04",
+    "note": "Earlier 2.2.3 dry-run build (armv7), not the final release: without a token the screen asked for one; after adding discogs_token.txt, Discogs search returned 16 results without a restart, a track played and the token survived a reinstall. Copying an old config token and keeping the look setting were not tested here."}
 ]
