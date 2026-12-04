@@ -3,7 +3,8 @@
     python3 tests/daemon_test.py              # must end with OK
     python3 tests/daemon_test.py --compare REF # also times another daemon file (e.g. the previous release) on the same fake
 The fake answers like api.discogs.com: rate-limit headers and 429s over a 60 s window, gzip, keep-alive, a fixed delay per
-call and a further one per new connection (the TLS handshake on the MPC), and 60% of releases with a YouTube video."""
+call and a further one per new connection (the TLS handshake on the MPC), and 60% of releases with a YouTube video. Which
+releases have one goes by the order they are first asked for, so the daemon's random picks don't change the counts."""
 import gzip, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,6 +16,14 @@ class Fake:
     def __init__(self, limit):
         self.limit, self.lock, self.calls, self.window, self.connections, self.too_many = limit, threading.Lock(), 0, [], 0, 0
         self.oembed = 0
+        self.order = {}          # release id -> 0, 1, 2 ... as first asked for
+
+    def number(self, rid):
+        with self.lock:
+            return self.order.setdefault(rid, len(self.order))
+
+    def gone(self, rid):
+        return self.number(rid) % 7 == 0
 
 
 def handler(fake):
@@ -36,7 +45,7 @@ def handler(fake):
                 rid = int(m.group(1))
                 with fake.lock:
                     fake.oembed += 1
-                return self.reply(404 if rid % 7 == 0 else 401 if rid % 11 == 0 else 200, {}, 0)
+                return self.reply(404 if fake.gone(rid) else 401 if fake.number(rid) % 11 == 10 else 200, {}, 0)
             time.sleep(CALL_DELAY)
             now = time.monotonic()
             with fake.lock:
@@ -57,7 +66,7 @@ def handler(fake):
             if m:
                 rid = int(m.group(1))
                 videos = [{"uri": f"https://www.youtube.com/watch?v=v{rid}", "title": f"Artist {rid} - Track", "duration": 200}] \
-                    if rid % 5 < 3 else []
+                    if fake.number(rid) % 5 < 3 else []
                 return self.reply(200, {"id": rid, "title": f"Record {rid}", "year": 1974, "country": "US", "genres": ["Funk"],
                                         "styles": ["Soul"], "artists": [{"name": f"Artist {rid}"}], "videos": videos,
                                         "images": [{"type": "secondary", "uri": f"https://img.example/{rid}-back.jpg"},
@@ -161,7 +170,7 @@ def test_search_and_cache():
         check(all(i[5].startswith("https://www.youtube.com/") for i in items) and len({i[1] for i in items}) == len(items),
               "distinct releases with YouTube links")
         check(all(len(i) >= 14 and i[13] == f"https://img.example/{i[1]}.jpg" for i in items), "each result carries its front cover")
-        check(not any(int(i[1]) % 7 == 0 for i in items) and fake.oembed > 0,
+        check(not any(fake.gone(int(i[1])) for i in items) and fake.oembed > 0,
               f"no video YouTube says is gone ({fake.oembed} oEmbed checks); embedding-disabled ones stay")
         check(fake.calls <= 22 and fake.too_many == 0, f"within Discogs' limit (calls {fake.calls}, 429s {fake.too_many})")
         check(fake.connections <= 6 + 4, f"connections kept alive ({fake.connections} for {fake.calls} calls and the oEmbed checks: "
@@ -190,9 +199,9 @@ def test_search_and_cache():
 
 
 def test_refill():
-    print("background refill (token: 60 calls a minute)")
+    print("background refill (100 calls a minute: three searches in a few seconds must not hit the limit)")
     work = tempfile.mkdtemp()
-    fake, srv, base = serve(60)
+    fake, srv, base = serve(100)
     try:
         d = Daemon(DAEMON, base, work, token="t")
         first, secs1, _ = d.search({"style": "Soul"})
@@ -200,7 +209,7 @@ def test_refill():
         calls = fake.calls
         second, secs2, _ = d.search({"style": "Soul"})
         check(len(second) >= 8, f"second search {len(second)} results in {secs2:.2f}s (first {secs1:.2f}s)")
-        check(secs2 < 0.5 and fake.calls == calls or secs2 < secs1 / 2, "second search answered from the refill")
+        check(secs2 < 0.5 and fake.calls == calls, "second search answered from the refill, without a call")
         check(not ({i[1] for i in first} & {i[1] for i in second}), "no release repeated")
         third, secs3, _ = d.search({"style": "Jazz-Funk"})          # new filters: the refill's results are not used
         check(len(third) >= 8, f"filter change starts afresh ({len(third)} results in {secs3:.2f}s)")
@@ -208,6 +217,24 @@ def test_refill():
     finally:
         srv.shutdown()
         shutil.rmtree(work, ignore_errors=True)
+
+
+def test_header_order():
+    print("rate-limit headers arriving out of order")
+    sys.path.insert(0, os.path.dirname(DAEMON))
+    import yt_dlp_daemon as D
+    c = D.DiscogsClient("http://127.0.0.1:1", "t", "test")
+
+    def note(left):
+        c._note_limits(types.SimpleNamespace(getheader=lambda k: {"X-Discogs-Ratelimit-Remaining": str(left)}.get(k)))
+
+    note(3)
+    note(0)
+    note(2)                                      # answered late
+    check(c.budget() == 0, "a late, higher count doesn't replace a lower one")
+    c.seen_at -= c.SAME_BURST + 0.1
+    note(5)
+    check(c.budget() == 5, "a higher count later on is believed")
 
 
 def test_token():
@@ -301,6 +328,7 @@ def test_resolver():
 if __name__ == "__main__":
     test_search_and_cache()
     test_refill()
+    test_header_order()
     test_token()
     test_old_token()
     test_resolver()
