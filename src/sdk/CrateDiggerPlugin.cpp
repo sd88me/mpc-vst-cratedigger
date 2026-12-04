@@ -43,6 +43,7 @@
 #include "label_tints.h"
 
 extern "C" plugin_api_v2_t *move_plugin_init_v2(const host_api_v1_t *host);
+extern "C" void yt_set_token_file(const char *path);
 extern char **environ;
 
 #ifndef CD_NAME
@@ -1206,6 +1207,7 @@ private:
             {
                 engineDir_ = dir;
                 e_.channels_path = (legacy ? dir : mpc::pluginFolder()) + "/channels.txt";
+                yt_set_token_file(((legacy ? dir : mpc::pluginFolder()) + "/discogs_token.txt").c_str());
                 e_.core = e_.api->create_instance(dir.c_str(), nullptr);
                 if (!e_.core) e_.engine_error = "ENGINE FAILED TO START";
                 else { core_set(&e_, "search_provider", "cratedig"); core_set(&e_, "gain", "1.000"); }

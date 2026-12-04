@@ -18,7 +18,8 @@ TEXT = {
 3. Add "Crate Digger" to a track from the plugin browser (External VST Plugins).
 
 The plugin folder is about 180 MB (it carries its own yt-dlp, Python and ffmpeg). It needs a network connection on the MPC.
-To upgrade, replace the whole plugin folder; keep your channels.txt (in the plugin folder).
+Discogs search needs a free token from discogs.com/settings/developers: put it in discogs_token.txt in the plugin folder.
+To upgrade, replace the whole plugin folder; keep your channels.txt, discogs_token.txt and cratedigger-skin.txt (in the plugin folder).
 More: https://github.com/sd88me/mpc-vst-cratedigger
 """ % (VER, NAME),
 "armv7": """Crate Digger %s for Force and other 32-bit (armv7) MPCs
@@ -34,6 +35,7 @@ B) Force and MPC OS that lists plugins in MPC.settings (needs root shell access 
    An older Crate Digger (1.x) is replaced and your channels.txt is kept. Then add "Crate Digger" to a track from the plugin browser.
 
 The plugin folder is about 125 MB (it carries its own yt-dlp, Python and ffmpeg). It needs a network connection on the MPC.
+Discogs search needs a free token from discogs.com/settings/developers: put it in discogs_token.txt in the plugin folder.
 More: https://github.com/sd88me/mpc-vst-cratedigger
 """ % (VER, NAME),
 }
