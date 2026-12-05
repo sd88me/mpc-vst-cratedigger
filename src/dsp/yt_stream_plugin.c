@@ -1272,6 +1272,9 @@ static int start_stream_resolved(yt_instance_t *inst, const char *media_url) {
                  sizeof(cmd),
                  "%sexec \"%s/bin/ffmpeg\" -hide_banner -loglevel warning "
                  "%s%s%s"
+                 /* The video server resets a connection that is read at playback pace after about two minutes: ffmpeg
+                  * asks again from the byte it had reached, so the track doesn't move to the slower fallback. */
+                 "-reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 "
                  "-probesize 128k -analyzeduration 0 "
                  "-i \"%s\" -vn -sn -dn "
                  "-af \"aresample=%d\" "

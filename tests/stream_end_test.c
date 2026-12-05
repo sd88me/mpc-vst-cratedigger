@@ -15,7 +15,7 @@ static void expect(const char *what, int duration_sec, double from_sec, double a
 }
 
 /* The real pipeline (shell, pipe, pump) with a stand-in ffmpeg that sends `sent_sec` seconds of silence and exits. It sends
- * nothing unless it was given the proxy. */
+ * nothing unless it was given the proxy and told to reconnect. */
 static void play(const char *what, const char *dir, int sent_sec, int duration_sec, bool falls_back) {
     yt_instance_t *inst = calloc(1, sizeof(*inst));
     static int16_t out[8192];
@@ -24,7 +24,8 @@ static void play(const char *what, const char *dir, int sent_sec, int duration_s
     int i;
     snprintf(path, sizeof(path), "%s/bin/ffmpeg", dir);
     f = fopen(path, "w");
-    fprintf(f, "#!/bin/sh\n[ \"$http_proxy\" = http://127.0.0.1:4 ] && head -c %d /dev/zero\n", sent_sec * MOVE_SAMPLE_RATE * 4);
+    fprintf(f, "#!/bin/sh\ncase \"$*\" in *\"-reconnect 1 -reconnect_on_network_error 1 \"*\" -i \"*) ;; *) exit 1 ;; esac\n"
+               "[ \"$http_proxy\" = http://127.0.0.1:4 ] && head -c %d /dev/zero\n", sent_sec * MOVE_SAMPLE_RATE * 4);
     fclose(f);
     chmod(path, 0755);
     pthread_mutex_init(&inst->resolve_mutex, NULL);
