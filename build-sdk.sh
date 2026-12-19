@@ -56,6 +56,8 @@ open(folder + "/version.xml", "w").write('<?xml version="1.0" encoding="utf-8"?>
 PY
   # Phase 1 has no skin (the MPC then shows its generic parameter pages); phase 2 adds skins/ from tools/make_tui.py.
   if [ -d skins ]; then cp -r skins/. "$folder/Plugin Skins/"; sed -i "s#</plugincontent>#    <uiversion>0.1.0.0</uiversion>\n</plugincontent>#" "$folder/version.xml"; else rmdir "$folder/Plugin Skins"; fi
+  # Sounds mode tile + Track Edit icon (MPC Plugin SDK 1.2, docs/plugin-images.md): browser_images/ -> Plugin Skins/browser_images/
+  if [ -d browser_images ] && [ -d "$folder/Plugin Skins" ]; then mkdir -p "$folder/Plugin Skins/browser_images"; cp browser_images/*.png "$folder/Plugin Skins/browser_images/"; fi
   python3 "$SDK/tools/validate.py" "$folder" || true
   echo "built: $folder"
 }
