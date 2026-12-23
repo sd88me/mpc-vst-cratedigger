@@ -114,10 +114,8 @@ Status, 2026-12-22 (beta on the Live III, not released):
   exported kit does not choke yet. Fixed: SYNC and MUSIC ONLY flipped every time a project was opened (2.2.4 has the same code).
 - Working on the Live III since 2026-12-23: the crate (a star keeps a record and its pads in MPC Documents/CrateDigger/crate.txt; MY CRATE is a
   fourth source) and dig presets on FILTERS (filters, source and SAMPLE switches; presets.txt next to it). Both are shared by every project.
-- Asked for 2026-12-23: presets saved on FILTERS also in the MPC's own PRESET menu (after the library; other SD88ME plugins list their
-  favourites there as VST programs). To check: how the MPC re-lists programs, and that picking one does not touch the pads.
-- Working on the Live III since 2026-12-23: LIBRARY, a fifth source: the user's own files on any drive, by genre, style, decade and text (cd_library.py scans, an
-  iTunes library file fills in the tags). The scan was run on a real 500 GB drive on the Live III: 83,000 files, 6,730 tracks.
+- Working on the Live III since 2026-12-23: the presets saved on FILTERS in the MPC's own PRESET menu (64 slots, fixed when the plugin loads; the MPC
+  sets the preset before the project's state, so the project's settings win), and FIND regrouped as SOURCES in both looks (tools/sources.py).
 - Next: factory presets, background chopping, keep-pitch sync, platter scratching.
 - H: the sampler look is Blender art on every tab. The deck look is the drawn art (the user chose it over the Blender turntable); only its SAMPLE pads are Blender. Before that its crate and consoles stayed as
   they were by choice. The SD88ME mark and sigil are on both looks.
