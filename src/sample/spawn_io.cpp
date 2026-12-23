@@ -117,6 +117,63 @@ std::string fmt(double v)
 
 } // namespace
 
+int run_lines(const std::vector<std::string> &args, const std::function<void(const std::vector<std::string> &)> &line, const std::atomic<bool> &cancel)
+{
+    int fd = -1;
+    const pid_t pid = spawn_out(args, fd);
+    if (pid < 0) return -1;
+    std::string buf;
+    char chunk[1024];
+    for (;;)
+    {
+        if (cancel.load()) { kill(pid, SIGTERM); break; }
+        pollfd pf{fd, POLLIN, 0};
+        const int r = poll(&pf, 1, 200);
+        if (r < 0 && errno != EINTR) break;
+        if (r <= 0) continue;
+        const ssize_t n = read(fd, chunk, sizeof chunk);
+        if (n <= 0) break;
+        buf.append(chunk, (size_t)n);
+        size_t nl;
+        while ((nl = buf.find('\n')) != std::string::npos)
+        {
+            std::vector<std::string> f(1);
+            for (size_t i = 0; i < nl; ++i) { if (buf[i] == '\t') f.emplace_back(); else f.back() += buf[i]; }
+            buf.erase(0, nl + 1);
+            line(f);
+        }
+    }
+    close(fd);
+    return reap(pid);
+}
+
+std::vector<std::string> music_roots(const std::string &docs)
+{
+    std::vector<std::string> v;
+    std::string internal;
+    FILE *f = std::fopen("/proc/mounts", "r");
+    if (!f) return v;
+    char l[2048];
+    while (std::fgets(l, sizeof l, f))
+    {
+        const char *a = std::strchr(l, ' ');
+        const char *b = a ? std::strchr(a + 1, ' ') : nullptr;
+        if (!b || std::strncmp(l, "/dev/", 5) != 0) continue;
+        std::string p;
+        for (const char *c = a + 1; c < b; ++c)   // a space is written \040
+        {
+            if (*c == '\\' && c + 3 < b) { p += (char)((c[1] - '0') * 64 + (c[2] - '0') * 8 + (c[3] - '0')); c += 3; }
+            else p += *c;
+        }
+        if (p.compare(0, 7, "/media/") == 0 || p == "/sdcard" || p.compare(0, 8, "/sdcard/") == 0) { if (std::find(v.begin(), v.end(), p) == v.end()) v.push_back(p); }
+        else if (p.size() > 1 && docs.compare(0, p.size() + 1, p + "/") == 0 && p.size() > internal.size()) internal = p;
+    }
+    std::fclose(f);
+    if (!internal.empty() && std::find(v.begin(), v.end(), internal) == v.end()) v.push_back(internal);
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
 SessionIO spawn_io(const std::string &engine, const std::string &cache, int keep, const std::string &script_)
 {
     SessionIO io;

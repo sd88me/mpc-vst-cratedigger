@@ -43,9 +43,10 @@ def warm(im):
 
 
 def bl_dir():
-    """build/blender/parts of the Blender art for the turntable (tools/blender/cd_deck.py), or None (then the PIL art draws it all)."""
+    """build/blender/parts of the Blender art for the turntable (tools/blender/cd_deck.py), or None: the drawn turntable (tools/mockup_skin_deck.py),
+    which the user prefers (2026-12-23: it matches the crate and the amp). --blender-deck brings the Blender one back."""
     d = os.path.join(os.path.dirname(HERE), "build", "blender")
-    ok = os.path.exists(os.path.join(d, "parts", "darm_31.png")) and os.path.exists(os.path.join(d, "deck_bg.png")) and "--no-blender" not in sys.argv
+    ok = os.path.exists(os.path.join(d, "parts", "darm_31.png")) and os.path.exists(os.path.join(d, "deck_bg.png")) and "--blender-deck" in sys.argv
     return d if ok else None
 
 
@@ -578,7 +579,7 @@ class Deck:
         p.wave(ink=[(122, 72, 26), (236, 150, 52), (255, 228, 160)], strip=20, tag="_dk")
         for cx, (param, lab) in zip([716 + i * 118 for i in range(5)], [("nudge_bar_back", "<< BAR"), ("nudge_beat_back", "< BEAT"), ("set_here", "SET HERE"), ("nudge_beat_fwd", "BEAT >"), ("nudge_bar_fwd", "BAR >")]):
             self.key(p, param, (cx - 56, 166, cx + 56, 192), self.dkey("silver" if param == "set_here" else "black", lab, 11), name=param)
-        have_pads = os.path.exists(os.path.join(bl_dir() or "", "parts", "pad_up.png"))
+        have_pads = os.path.exists(os.path.join(T.BLDIR, "parts", "pad_up.png")) and "--no-blender" not in sys.argv
         lamp = Image.new("RGBA", (80, 160), (0, 0, 0, 0))      # the export lamps, amber as on the keys
         ld = ImageDraw.Draw(lamp)
         ld.ellipse([26, 26, 54, 54], fill=(70, 40, 20, 255), outline=(18, 12, 8, 255), width=4)
@@ -642,7 +643,10 @@ class Deck:
             lit = Image.new("RGBA", (x1 - x0 + 8, D.FIND_VFD[3] - D.FIND_VFD[1] - 12), (0, 0, 0, 0))
             ImageDraw.Draw(lit).rounded_rectangle((0, 0, lit.width - 1, lit.height - 1), 3, fill=(255, 150, 40, 34), outline=(255, 176, 66, 110))
             p.kids.append(T.entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.save(lit, "srclit_%d.png" % i)},
-                                  "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/%d/4/%s" % (src, T.P("source"))]))
+                                  "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/%d/5/%s" % (src, T.P("source"))]))
+            if i == 0:      # LIBRARY digs with the same filters
+                p.kids.append(T.entry("source library", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.save(lit, "srclit_0.png")},
+                                      "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/4/5/%s" % T.P("source")]))
         for j, key in enumerate(("genre", "style", "decade", "country")):
             p.lcd_text(key, 736, 130 + j * 22, 106, size=15, h=22, handle="Text", colour=AMBER)
         p.lcd_text("music", 878, 132, 152, size=19, h=28, just=CEN, handle="Text", colour=AMBER)
@@ -675,7 +679,7 @@ class Deck:
     def source_key(im, b, name, on):
         """An amp's input selector key: silver, its name, an amber lamp lit when it is the source."""
         D.key(im, b, "silver", None, lamp=on)
-        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), name, 14, (36, 36, 34), spacing=1.0)
+        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 + 3), name, 13, (36, 36, 34), spacing=0.8)
 
     @staticmethod
     def black_text_key(im, b, label, pressed):

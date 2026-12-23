@@ -46,6 +46,7 @@
 #include "sample/pad_player.h"
 #include "sample/pad_notes.h"
 #include "sample/crate.h"
+#include "sample/library.h"
 #include "sample/spawn_io.h"
 
 extern "C" plugin_api_v2_t *move_plugin_init_v2(const host_api_v1_t *host);
@@ -69,8 +70,9 @@ static const int RING = 16384;            /* frames, power of two */
 static const int TARGET_FILL = 2048;      /* ~46 ms kept ahead of MPC */
 static const int SLOTS = 8;               /* result rows per page */
 enum { DIM_GENRE, DIM_STYLE, DIM_DECADE, DIM_REGION, DIM_COUNTRY, NDIMS };
-enum { SRC_DISCOGS, SRC_CHANNEL, SRC_YOUTUBE, SRC_CRATE, NSOURCES };
-static const char *const SOURCE_NAMES[NSOURCES] = {"discogs", "channel", "youtube", "crate"};   /* the daemon never sees "crate" */
+enum { SRC_DISCOGS, SRC_CHANNEL, SRC_YOUTUBE, SRC_CRATE, SRC_LIBRARY, NSOURCES };
+enum { VIEW_SEARCH, VIEW_CRATE, VIEW_LIBRARY };   /* what the result rows show */
+static const char *const SOURCE_NAMES[NSOURCES] = {"discogs", "channel", "youtube", "crate", "library"};   /* the daemon never sees the last two */
 static const int MAX_PAGES = cd::Crate::MAX / SLOTS;
 static const size_t QUERY_MAX = 48;       /* typed search text, characters */
 static const size_t CHANNELS_MAX = 16;
@@ -148,9 +150,16 @@ struct Engine {
     /* MY CRATE and the dig presets (sample/crate.h): copies of what the library thread last read, and what it is asked to write */
     std::vector<cd::Record> crate;
     std::vector<cd::Preset> presets;
-    bool view_crate = false;              /* the result rows show the crate, not the last search */
+    int view = VIEW_SEARCH;               /* the result rows: the last search, or `list` (the crate, the library) */
     std::string crate_query;
-    std::vector<cd::Record> list;         /* the crate's records that match it */
+    std::vector<cd::Record> list;         /* the crate's records that match it, or what the library search found */
+    /* LIBRARY: the user's own files (sample/library.h); searched and scanned on the library's threads */
+    bool lib_ask = false;                 /* a search is wanted */
+    bool lib_wait = false;                /* ... and not answered yet */
+    cd::LibraryQuery lib_query;
+    int lib_scan = -1;                    /* files looked at by the scan that runs, -1 for none */
+    size_t lib_total = 0, lib_size = 0;   /* tracks that matched, tracks in the index */
+    bool lib_on = false;                  /* LIBRARY has been picked: the drives are looked after from here on */
     std::vector<std::pair<cd::Record, bool>> star_req;   /* a record to put in (true) or take out */
     cd::Preset preset_req;                /* to save: named */
     std::string preset_del;               /* to delete */
@@ -174,7 +183,7 @@ static FILE *g_log;
 
 static std::string core_get(Plugin *p, const char *key) {
     if (!p->core) return std::string();
-    char buf[512];
+    char buf[4096];   /* a file's link can be long */
     int n = p->api->get_param(p->core, key, buf, sizeof buf);
     return n > 0 ? std::string(buf, (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1)) : std::string();
 }
@@ -231,11 +240,11 @@ static std::string json_escape(const char *s) {
 }
 
 /* ---- results -------------------------------------------------------------- */
-static int result_count(Plugin *p) { return p->view_crate ? (int)p->list.size() : std::atoi(core_get(p, "search_count").c_str()); }
+static int result_count(Plugin *p) { return p->view != VIEW_SEARCH ? (int)p->list.size() : std::atoi(core_get(p, "search_count").c_str()); }
 static int page_count(Plugin *p) { int n = result_count(p); return n > 0 ? (n + SLOTS - 1) / SLOTS : 1; }
 
 static cd::Record result_at(Plugin *p, int idx) {
-    if (p->view_crate) return idx >= 0 && idx < (int)p->list.size() ? p->list[(size_t)idx] : cd::Record();
+    if (p->view != VIEW_SEARCH) return idx >= 0 && idx < (int)p->list.size() ? p->list[(size_t)idx] : cd::Record();
     cd::Record e;
     e.r.url = core_get_idx(p, "search_result_url_%d", idx);
     e.r.title = core_get_idx(p, "search_result_title_%d", idx);
@@ -252,15 +261,17 @@ static int crate_find(Plugin *p, const std::string &url) {
     return -1;
 }
 static void crate_list(Plugin *p) {   /* the rows, after the crate or the text changed */
+    if (p->view != VIEW_CRATE) return;
     p->list = cd::Crate::matching(p->crate, p->crate_query);
-    if (p->view_crate) p->page = std::max(0, std::min(p->page, page_count(p) - 1));
+    p->page = std::max(0, std::min(p->page, page_count(p) - 1));
 }
 static long long now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-static void set_source(Plugin *p, int v) {   /* picking MY CRATE shows it at once; picking another source brings the last search back */
+static void library_ask(Plugin *p);
+static void set_source(Plugin *p, int v) {   /* picking MY CRATE or LIBRARY shows it at once; picking another source brings the last search back */
     if (v < 0 || v >= NSOURCES || v == p->source) return;
-    const bool crate = v == SRC_CRATE, was = p->source == SRC_CRATE;
+    const bool lib = v == SRC_LIBRARY, own = lib || v == SRC_CRATE, was = p->source == SRC_CRATE || p->source == SRC_LIBRARY;
     p->source = v;
-    if (crate || was) { p->view_crate = crate; p->crate_query.clear(); p->page = 0; crate_list(p); }
+    if (own || was) { p->view = v == SRC_CRATE ? VIEW_CRATE : v == SRC_LIBRARY ? VIEW_LIBRARY : VIEW_SEARCH; p->crate_query.clear(); p->page = 0; if (lib) library_ask(p); else crate_list(p); }
 }
 
 static std::string result_label(Plugin *p, int idx) {
@@ -289,15 +300,15 @@ static bool play_record(Plugin *p, const cd::Record &rec) {
 }
 static bool play_result(Plugin *p, int idx) {
     if (!play_record(p, result_at(p, idx))) return false;
-    p->crate_play = p->view_crate;
-    if (!p->view_crate) core_set(p, "cratedig_result_index", std::to_string(idx).c_str());
+    p->crate_play = p->view == VIEW_CRATE;
+    if (p->view == VIEW_SEARCH) core_set(p, "cratedig_result_index", std::to_string(idx).c_str());
     return true;
 }
 static bool on_deck(Plugin *p) { return !core_get(p, "stream_url").empty(); }
 /* the row the record on the deck is in, or -1 */
 static int current_result(Plugin *p) {
     if (!on_deck(p)) return -1;
-    if (p->view_crate) {
+    if (p->view != VIEW_SEARCH) {
         for (size_t i = 0; i < p->list.size(); ++i) if (p->list[i].r.url == p->now.r.url) return (int)i;
         return -1;
     }
@@ -311,7 +322,7 @@ static cd::Record star_target(Plugin *p) {
         const int i = crate_find(p, r.url);
         if (i >= 0) return p->crate[(size_t)i];
         cd::Record e;
-        e.provider = "youtube";
+        e.provider = r.url.compare(0, 8, "file:///") == 0 ? "file" : "youtube";
         e.r = r;
         const int sec = p->session && p->session->ready() ? (int)p->session->duration() : 0;
         char b[16];
@@ -378,12 +389,21 @@ static void type_key(Plugin *p, const char *k) {
 
 /* find=false: the FILTERS tab, always a Discogs dig on the five filters. find=true: the FIND tab, which also sends the source,
  * the typed text and the chosen channel (the daemon routes on "source"; for Discogs the text joins the filters). */
+static void library_ask(Plugin *p) {
+    cd::LibraryQuery q;
+    q.genre = dim_value(p, DIM_GENRE); q.style = dim_value(p, DIM_STYLE); q.decade = dim_value(p, DIM_DECADE);   /* a file has no country */
+    q.text = p->query;
+    q.min_len = MIN_LENS[p->min_len] * 60; q.max_len = MAX_LENS[p->max_len] * 60;
+    p->lib_query = q;
+    p->lib_ask = p->lib_wait = p->lib_on = true;
+}
 static void do_search(Plugin *p, bool find) {
-    int src = find ? p->source : SRC_DISCOGS;
+    int src = find || p->source == SRC_LIBRARY ? p->source : SRC_DISCOGS;   /* with LIBRARY picked, the filters dig in it from every tab */
     std::string q = find ? p->query : std::string();
     while (!q.empty() && q.back() == ' ') q.pop_back();
-    p->view_crate = src == SRC_CRATE;
-    if (p->view_crate) { p->page = 0; p->crate_query = q; crate_list(p); return; }   /* the crate is here: nothing to ask the daemon */
+    p->view = src == SRC_CRATE ? VIEW_CRATE : src == SRC_LIBRARY ? VIEW_LIBRARY : VIEW_SEARCH;
+    if (src == SRC_LIBRARY) { p->page = 0; library_ask(p); return; }
+    if (p->view == VIEW_CRATE) { p->page = 0; p->crate_query = q; crate_list(p); return; }   /* the crate is here: nothing to ask the daemon */
     if (!p->core) return;
     std::string chan = src == SRC_CHANNEL && p->chan < (int)p->channels.size() ? p->channels[p->chan].link : std::string();
     std::string json = std::string("{\"genre\":\"") + json_escape(dim_value(p, DIM_GENRE)) +
@@ -487,6 +507,7 @@ static std::string preset_title(Plugin *p) {   /* a name from what it digs: "ACI
         put(dim_value(p, DIM_DECADE));
         put(dim_value(p, DIM_COUNTRY)[0] ? dim_value(p, DIM_COUNTRY) : dim_value(p, DIM_REGION));
         if (t.empty() && p->source == SRC_CRATE) put("MY CRATE");
+        if (p->source == SRC_LIBRARY) t = t.empty() ? "LIBRARY" : "LIBRARY " + t;
     }
     put(p->query);
     return t.empty() ? "ANYTHING" : upper(t).substr(0, 40);
@@ -604,7 +625,13 @@ static std::string stream_text(Plugin *p) {
  * this line ("Discogs rejected the token (HTTP 401)", "No playable video in 12 releases tried, ..."). */
 static std::string search_text(Plugin *p) {
     if (!p->notice.empty() && now_ms() < p->notice_at) return p->notice;
-    if (p->view_crate) {
+    if (p->view == VIEW_LIBRARY) {
+        const std::string scan = p->lib_scan > 0 ? " - SCANNING " + std::to_string(p->lib_scan) : p->lib_scan == 0 ? " - SCANNING" : "";
+        if (!p->lib_size) return p->lib_scan >= 0 ? "LIBRARY" + scan : p->lib_wait ? "LIBRARY..." : "NO MUSIC FOUND ON YOUR DRIVES";
+        if (p->lib_wait) return "LIBRARY...";
+        return "LIBRARY - " + (p->lib_total ? std::to_string(p->list.size()) + " OF " + std::to_string(p->lib_total) : std::string("NO MATCH")) + scan;
+    }
+    if (p->view == VIEW_CRATE) {
         const size_t n = p->list.size();
         if (p->crate.empty()) return "CRATE EMPTY - STAR A RECORD TO KEEP IT";
         if (!p->crate_query.empty()) return clip("MY CRATE - " + std::to_string(n) + " WITH " + upper(p->crate_query), 46);
@@ -824,6 +851,7 @@ static int fetch_cover(const std::string &engine, const std::string &url, unsign
 /* The picture to take the label colour from: the Discogs cover, or the YouTube thumbnail of the video. */
 static std::string cover_url(const cd::Record &e) {
     if (!e.art.empty()) return e.art;
+    if (e.provider == "file") return "";
     const std::string &url = e.r.url;
     const size_t v = url.find("v=");
     if (v == std::string::npos) return "";
@@ -884,12 +912,13 @@ mpc::PluginInfo makeInfo()
 
 /* the sticky (lit) buttons: TRANSPORT SYNC, SOURCE x3, MUSIC ONLY. Their value is the state. */
 static bool is_sticky(int i) {
-    return i == P_SOURCE_CRATE || i == P_TRANSPORT_SYNC || (i >= P_SOURCE_DISCOGS && i <= P_MUSIC_BTN) || i == P_SPEED_33 || i == P_SPEED_45;
+    return i == P_SOURCE_CRATE || i == P_SOURCE_LIBRARY || i == P_TRANSPORT_SYNC || (i >= P_SOURCE_DISCOGS && i <= P_MUSIC_BTN) || i == P_SPEED_33 || i == P_SPEED_45;
 }
 static bool sticky_on(Engine *p, int i) {
     if (i == P_TRANSPORT_SYNC) return p->sync;
     if (i == P_MUSIC_BTN) return p->music;
     if (i == P_SOURCE_CRATE) return p->source == SRC_CRATE;
+    if (i == P_SOURCE_LIBRARY) return p->source == SRC_LIBRARY;
     if (i == P_SPEED_33 || i == P_SPEED_45) return p->speed45 == (i == P_SPEED_45);
     return p->source == i - P_SOURCE_DISCOGS;
 }
@@ -968,6 +997,7 @@ public:
         quit_.store(true);
         if (worker_.joinable()) worker_.join();
         if (library_.joinable()) library_.join();   // the worker starts it
+        if (scan_.joinable()) scan_.join();
         e_.session = nullptr;
         session_.reset();   // its thread stops before the pads' buffers go (bank_)
         if (coverThread_.joinable()) coverThread_.join();
@@ -1266,7 +1296,7 @@ private:
     void stickyChanged(int i, float plain)
     {
         if (i >= P_SOURCE_DISCOGS && i < P_MUSIC_BTN) { if (plain > 0.5f) set_source(&e_, i - P_SOURCE_DISCOGS); dirty_.store(true); return; }
-        if (i == P_SOURCE_CRATE) { if (plain > 0.5f) set_source(&e_, SRC_CRATE); dirty_.store(true); return; }
+        if (i == P_SOURCE_CRATE || i == P_SOURCE_LIBRARY) { if (plain > 0.5f) set_source(&e_, i == P_SOURCE_CRATE ? SRC_CRATE : SRC_LIBRARY); dirty_.store(true); return; }
         if (i == P_SPEED_33 || i == P_SPEED_45)
         {   // a radio pair, like SOURCE: the lit one is the speed
             if (plain > 0.5f) { e_.speed45 = i == P_SPEED_45; rate_.store(rate_of(&e_)); }
@@ -1665,8 +1695,14 @@ private:
         cd::PresetBook book;
         crate.setPath(dir + "/crate.txt");
         book.setPath(dir + "/presets.txt");
+        cd::Library lib;
+        lib.setPath(dir + "/library.idx");
+        uint32_t seed = (uint32_t)std::chrono::system_clock::now().time_since_epoch().count();
+        std::vector<std::string> scanned;      // the drives of the last scan
+        bool ever = false, loaded = false;
         for (unsigned tick = 0; !quit_.load(); ++tick)
         {
+            libraryPass(lib, dir, seed, scanned, ever, loaded, tick);
             std::vector<std::pair<cd::Record, bool>> stars;
             cd::Preset save;
             std::string del, why, saved, cutsUrl;
@@ -1719,7 +1755,64 @@ private:
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
-    std::thread library_;
+    // LIBRARY: answers a search, and scans when the source is first picked and when a drive comes or goes (library thread)
+    void libraryPass(cd::Library &lib, const std::string &dir, uint32_t &seed, std::vector<std::string> &scanned, bool &ever, bool &loaded, unsigned tick)
+    {
+        bool on, ask, looking;
+        cd::LibraryQuery q;
+        {
+            std::lock_guard<std::mutex> lk(e_.lock);
+            on = e_.lib_on; ask = e_.lib_ask; q = e_.lib_query; looking = e_.source == SRC_LIBRARY;
+            e_.lib_ask = false;
+        }
+        if (!on) return;
+        const bool ended = scanEnded_.exchange(false);
+        if (!loaded || ended) { lib.refresh(); loaded = true; }
+        if (ended) ask = ask || [&] { std::lock_guard<std::mutex> lk(e_.lock); return e_.view == VIEW_LIBRARY && e_.list.empty(); }();
+        if (!scanning_.load() && (!ever || (looking && tick % 20 == 0)))
+        {
+            const std::vector<std::string> roots = cd::music_roots(dir);
+            if (!ever || roots != scanned)
+            {
+                std::string engine;
+                { std::lock_guard<std::mutex> lk(e_.lock); engine = engineDir_; }
+                if (!engine.empty())
+                {
+                    ever = true;
+                    scanned = roots;
+                    if (scan_.joinable()) scan_.join();
+                    scanning_.store(true);
+                    { std::lock_guard<std::mutex> lk(e_.lock); e_.lib_scan = 0; }
+                    std::vector<std::string> args{engine + "/bin/python3/bin/python3.11", "-I", mpc::contentPath("engine") + "/bin/cd_library.py", dir + "/library.idx"};
+                    args.insert(args.end(), roots.begin(), roots.end());
+                    scan_ = std::thread([this, args] {
+                        const int rc = cd::run_lines(args, [this](const std::vector<std::string> &f) {
+                            if (f[0] == "PROGRESS" && f.size() > 1) { std::lock_guard<std::mutex> lk(e_.lock); e_.lib_scan = std::atoi(f[1].c_str()); }
+                            else { std::string t; for (const auto &x : f) t += x + " "; LOG("library: %s\n", t.c_str()); }
+                        }, quit_);
+                        if (rc != 0) LOG("library: the scan ended with %d\n", rc);
+                        { std::lock_guard<std::mutex> lk(e_.lock); e_.lib_scan = -1; }
+                        scanEnded_.store(true);
+                        scanning_.store(false);
+                    });
+                }
+            }
+        }
+        size_t total = 0;
+        std::vector<cd::Record> found;
+        if (ask) found = lib.search(q, ++seed, total);
+        std::lock_guard<std::mutex> lk(e_.lock);
+        e_.lib_size = lib.size();
+        if (ask && e_.view == VIEW_LIBRARY && !e_.lib_ask)
+        {
+            e_.list = found;
+            e_.lib_total = total;
+            e_.lib_wait = false;
+            e_.page = 0;
+        }
+    }
+    std::thread library_, scan_;
+    std::atomic<bool> scanning_{false}, scanEnded_{false};
     cd::CrateFollow follow_;
 
     void uiPass(bool force)

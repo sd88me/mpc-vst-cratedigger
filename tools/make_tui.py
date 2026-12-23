@@ -560,7 +560,7 @@ def build_find():
         lit = Image.new("RGBA", (x1 - x0, 26), (0, 0, 0, 0))
         ImageDraw.Draw(lit).rounded_rectangle((0, 0, x1 - x0 - 1, 25), 3, fill=(20, 70, 30, 120))
         p.kids.append(entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": save(lit, "srclit_%d.png" % i)},
-                            "%d 184 %d 26" % (x0, x1 - x0), ind=["IndexedEnabling/%d/4/%s" % (src, P("source"))]))
+                            "%d 184 %d 26" % (x0, x1 - x0), ind=["IndexedEnabling/%d/5/%s" % (src, P("source"))]))
     for j, (key, cap) in enumerate([("genre", "GENRE"), ("style", "STYLE"), ("decade", "DECADE"), ("country", "COUNTRY")]):
         M.lt(c, (72, 224 + j * 20), cap, 11, dim=True)
         p.lcd_text(key, 146, 224 + j * 20, 140, size=15, h=22, handle="Text")
@@ -581,11 +581,11 @@ def build_find():
     # lower half: DISCOGS | YOUTUBE with its CHANNEL extension (one section) | the SEARCH keys stacked at the far right
     TOP, BOT = 358, 616
     M.brushed(c, (40, TOP, 290, BOT))
-    M.bracket(c, 56, 274, TOP + 16, "DISCOGS")
-    p.key("source_discogs", "DISCOGS", "cream", 165, 424, 160, 64, size=15, toggle=True, lamp="red")
-    c.t((165, 484), "USES THE FILTERS TAB", 8, M.INK)
-    p.key("source_crate", "MY CRATE", "cream", 165, 548, 160, 64, size=15, toggle=True, lamp="red")
-    c.t((165, 600), "YOUR STARRED RECORDS", 8, M.INK)
+    M.bracket(c, 56, 274, TOP + 16, "DISCOGS  /  YOURS")
+    p.key("source_discogs", "DISCOGS", "cream", 165, 418, 160, 52, size=15, toggle=True, lamp="red")
+    c.t((165, 598), "THE FIRST TWO USE THE FILTERS TAB", 8, M.INK)
+    p.key("source_library", "LIBRARY", "cream", 165, 486, 160, 52, size=15, toggle=True, lamp="red")
+    p.key("source_crate", "MY CRATE", "cream", 165, 554, 160, 52, size=15, toggle=True, lamp="red")
     M.brushed(c, (304, TOP, 1090, BOT))
     M.bracket(c, 320, 712, TOP + 16, "YOUTUBE")
     c.line([(724, TOP + 10), (724, BOT - 10)], (96, 94, 86), 1)

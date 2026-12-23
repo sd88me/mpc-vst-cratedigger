@@ -44,7 +44,7 @@ build() {   # <cpu> <docker platform> <image> <base image> <zip suffix>
     -v "$PWD":/b -v "$SDK":/sdk:ro -w /b "$3" scripts/compile.sh
   engine "$cpu" "$5"
   cp -a "build/engine-$cpu" "$folder/Content/engine"
-  cp src/bin/yt_dlp_daemon.py src/bin/cd_fetch.py "$folder/Content/engine/bin/"   # the daemon and the SAMPLE fetcher are source, not part of the cached bundle
+  cp src/bin/yt_dlp_daemon.py src/bin/cd_fetch.py src/bin/cd_library.py "$folder/Content/engine/bin/"   # the daemon and the SAMPLE fetcher are source, not part of the cached bundle
   python3 - "$NAME" "$UIDS" "$folder" "$so" "$cpu" <<'PY'
 import json, sys
 name, uid, folder, so, cpu = sys.argv[1:]

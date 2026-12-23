@@ -3272,6 +3272,11 @@
    "key": "preset_del",
    "name": "Delete Dig Preset",
    "type": "trigger"
+  },
+  {
+   "key": "source_library",
+   "name": "Source: Library",
+   "type": "trigger"
   }
  ]
 }

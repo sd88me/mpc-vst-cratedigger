@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace cd {
 
@@ -157,6 +160,35 @@ Analysis SampleSession::analysis() const { std::lock_guard<std::mutex> lk(m_); r
 std::vector<float> SampleSession::envelope() const { std::lock_guard<std::mutex> lk(m_); return analysis_.env; }
 double SampleSession::duration() const { std::lock_guard<std::mutex> lk(m_); return analysis_.duration; }
 ExportResult SampleSession::lastExport() const { std::lock_guard<std::mutex> lk(m_); return export_; }
+
+std::string file_url(const std::string &path)
+{
+    std::string s = "file://";
+    for (unsigned char c : path)
+    {
+        if (std::isalnum(c) || c == '/' || c == '.' || c == '_' || c == '-') s += (char)c;
+        else { char b[4]; std::snprintf(b, sizeof b, "%%%02X", c); s += b; }
+    }
+    return s;
+}
+
+std::string url_path(const std::string &url)
+{
+    if (url.compare(0, 8, "file:///") != 0) return "";
+    std::string s;
+    for (size_t i = 7; i < url.size(); ++i)
+    {
+        if (url[i] == '%' && i + 2 < url.size() && std::isxdigit((unsigned char)url[i + 1]) && std::isxdigit((unsigned char)url[i + 2]))
+        {
+            const long c = std::strtol(url.substr(i + 1, 2).c_str(), nullptr, 16);
+            if (c == 0) return "";
+            s += (char)c;
+            i += 2;
+        }
+        else s += url[i];
+    }
+    return s;
+}
 
 static std::string one_line(std::string s, bool pack)   // a note has line breaks: packed as \x1f
 {
@@ -352,6 +384,11 @@ void SampleSession::doDig(const Job &j)
     progress_.store(0);
     std::string file, title = j.b, err;
     if (!j.a.empty() && j.a[0] == '/') file = j.a;   // a file on a drive: nothing to fetch
+    else if (j.a.compare(0, 8, "file:///") == 0)
+    {
+        file = url_path(j.a);
+        if (file.empty() || access(file.c_str(), R_OK) != 0) { fail("FILE NOT FOUND - IS ITS DRIVE IN?"); return; }
+    }
     else
     {
         setStatus("FETCHING THE RECORD");

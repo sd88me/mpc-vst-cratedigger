@@ -51,7 +51,7 @@ static int maxOf(int i, int maxStyle, int maxCountry) {
     case P_REGION: return N_CRATEDIG_REGIONS - 1;
     case P_COUNTRY: return maxCountry - 1;
     case P_PAGE: return 24;
-    case P_SOURCE: return 3;
+    case P_SOURCE: return 4;
     case P_CHANNEL: return 15;
     case P_MIN_LEN: return 5;
     case P_MAX_LEN: return 7;
@@ -69,7 +69,7 @@ int main(void) {
     for (int r = 0; r < N_CRATEDIG_REGIONS; r++) g_maxCountry = std::max(g_maxCountry, N_COUNTRIES_BY_REGION[r]);
     AEffect *a = VSTPluginMain(host), *b = VSTPluginMain(host);
     CHECK(a && b && a != b, "two instances");
-    CHECK(a->npar == NPARAMS && NPARAMS == 579, "param count %d", a->npar);
+    CHECK(a->npar == NPARAMS && NPARAMS == 580, "param count %d", a->npar);
     char name[64];
     a->d(a, 8, P_GAIN, 0, name, 0);
     CHECK(!strcmp(name, "Gain"), "name of gain is '%s'", name);
@@ -261,6 +261,22 @@ int main(void) {
         CHECK(text(s2, P_RESULT_1).empty() && text(s2, P_SEARCH_STATUS) == "MY CRATE - 0 WITH Z", "filtered: '%s' '%s'", text(s2, P_RESULT_1).c_str(), text(s2, P_SEARCH_STATUS).c_str());
         s2->setP(s2, P_SOURCE_YOUTUBE, 1.0f); settle();
         CHECK(text(s2, P_SEARCH_STATUS).find("CRATE") == std::string::npos, "still the crate: '%s'", text(s2, P_SEARCH_STATUS).c_str());
+
+        /* LIBRARY: an index that is there is searched at once; the crate comes back after it */
+        {
+            FILE *f = fopen("build/test/docs/CrateDigger/library.idx", "w");
+            fprintf(f, "CrateDigger library 1\n");
+            for (int i = 0; i < 20; i++) fprintf(f, "/etc/hostname\tZebra %d\tAnn\t\t1975\tHouse\t100\n", i);
+            fprintf(f, "/etc/hostname\tQuiet\tBen\t\t1975\tHouse\t100\n");
+            fclose(f);
+        }
+        s2->setP(s2, P_SOURCE_LIBRARY, 1.0f); settle(500);
+        CHECK(text(s2, P_SOURCE) == "LIBRARY" && s2->getP(s2, P_SOURCE_LIBRARY) > 0.5f, "source '%s'", text(s2, P_SOURCE).c_str());
+        CHECK(text(s2, P_SEARCH_STATUS) == "LIBRARY - 20 OF 20" && text(s2, P_RESULT_1).find("Zebra") != std::string::npos && text(s2, P_PAGE) == "PAGE 1 / 3",
+              "the library with 'z' typed: '%s' '%s' '%s'", text(s2, P_SEARCH_STATUS).c_str(), text(s2, P_RESULT_1).c_str(), text(s2, P_PAGE).c_str());
+        s2->setP(s2, P_SOURCE_CRATE, 1.0f); settle();
+        CHECK(text(s2, P_SEARCH_STATUS) == "MY CRATE - 1 RECORD", "the crate after the library: '%s'", text(s2, P_SEARCH_STATUS).c_str());
+        s2->setP(s2, P_SOURCE_YOUTUBE, 1.0f); settle();
 
         const std::string g = text(s2, P_GENRE);
         s2->setP(s2, P_CHOKE, 0.0f); s2->setP(s2, P_DECADE, 1.0f); settle();

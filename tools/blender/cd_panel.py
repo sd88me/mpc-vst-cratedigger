@@ -262,7 +262,7 @@ def svg(path, cx, cy, size_px, m, stroke=None):
     return new
 
 
-KEYS = [("cream", 72, 62, "amber"), ("cream", 56, 44, None), ("red", 96, 44, None), ("cream", 96, 44, "amber"), ("dark", 96, 44, None), ("cream", 96, 44, None), ("cream", 240, 44, None), ("cream", 240, 44, "amber"),
+KEYS = [("cream", 160, 52, "red"), ("cream", 72, 62, "amber"), ("cream", 56, 44, None), ("red", 96, 44, None), ("cream", 96, 44, "amber"), ("dark", 96, 44, None), ("cream", 96, 44, None), ("cream", 240, 44, None), ("cream", 240, 44, "amber"),
            # (colour, w, h, lamp): every key of every page and the look switch (make_tui.py looks the sprites up by this)
     # SAMPLE
     ("cream", 112, 48, None), ("cream", 112, 48, "amber"), ("red", 112, 48, None), ("dark", 112, 44, None), ("cream", 112, 44, None),
@@ -427,9 +427,9 @@ def build_find(with_parts=True):
                 + [(c, 72, 224 + j * 20, 11, "LEFT") for j, c in enumerate(["GENRE", "STYLE", "DECADE", "COUNTRY"])])
     for x in (316, 730): line(x, 186, x, 292, 1.0, m=M_LEGEND, z=ZS)
     line(66, 298.5, 1214, 298.5, 1.8, m=M_LEGEND, z=ZS)
-    label_box(40, 358, 290, 616, "DISCOGS"); label_box(304, 358, 716, 616, "YOUTUBE"); label_box(732, 358, 1090, 616, "YOUTUBE CHANNEL"); label_box(1104, 358, 1240, 616, "SEARCH")
-    T("USES THE FILTERS TAB", 165, 484, 8, m=M_LEGEND); T("YOUR STARRED RECORDS", 165, 600, 8, m=M_LEGEND)
-    items = [(165, 424, 160, 64, "cream", "DISCOGS", "red"), (165, 548, 160, 64, "cream", "MY CRATE", "red"), (400, 424, 150, 64, "cream", "YOUTUBE", "red"), (616, 424, 150, 64, "cream", "MUSIC ONLY", "red"),
+    label_box(40, 358, 290, 616, "DISCOGS  /  YOURS"); label_box(304, 358, 716, 616, "YOUTUBE"); label_box(732, 358, 1090, 616, "YOUTUBE CHANNEL"); label_box(1104, 358, 1240, 616, "SEARCH")
+    T("THE FIRST TWO USE THE FILTERS TAB", 165, 598, 8, m=M_LEGEND)
+    items = [(165, 418, 160, 52, "cream", "DISCOGS", "red"), (165, 486, 160, 52, "cream", "LIBRARY", "red"), (165, 554, 160, 52, "cream", "MY CRATE", "red"), (400, 424, 150, 64, "cream", "YOUTUBE", "red"), (616, 424, 150, 64, "cream", "MUSIC ONLY", "red"),
              (905, 424, 170, 64, "cream", "CHANNEL", "red"), (1172, 440, 112, 84, "dark", "KEYBOARD", None), (1172, 556, 112, 84, "red", "SEARCH", None)]
     for cx, name in ((400, "MIN LENGTH"), (616, "MAX LENGTH"), (905, "CHANNEL  (CHANNELS.TXT)")):
         T(name, cx, 466, 10, m=M_LEGEND); knob_static(cx, 516, 28)

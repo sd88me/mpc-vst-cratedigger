@@ -1061,8 +1061,8 @@ def fader_slot(im, cx, y0, y1, ticks=11):
         d.line(B((cx - 24, y, cx - 15 if i % 5 else cx - 12, y)), fill=(54, 46, 36), width=s(1))
 
 
-FIND_SRC = [("DISCOGS", "source_discogs", (660, 27, 802, 79)), ("YOUTUBE", "source_youtube", (808, 27, 950, 79)),
-            ("CHANNEL", "source_channel", (956, 27, 1098, 79)), ("MY CRATE", "source_crate", (1104, 27, 1246, 79))]
+FIND_SRC = [("DISCOGS", "source_discogs", (660, 27, 772, 79)), ("YOUTUBE", "source_youtube", (778, 27, 890, 79)),
+            ("CHANNEL", "source_channel", (896, 27, 1008, 79)), ("MY CRATE", "source_crate", (1014, 27, 1126, 79)), ("LIBRARY", "source_library", (1132, 27, 1244, 79))]
 FIND_VFD = (656, 90, 1248, 216)
 FIND_COLS = [(664, 844), (856, 1052), (1064, 1240)]
 FIND_YT, FIND_CH = (656, 226, 1050, 420), (1062, 226, 1248, 420)     # the YOUTUBE and CHANNEL sections under the display

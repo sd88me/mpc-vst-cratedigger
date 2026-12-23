@@ -52,7 +52,7 @@ bool SharedFile::changed(std::string &text)
         if (!f) return false;
         char b[4096];
         size_t n;
-        while ((n = std::fread(b, 1, sizeof b, f)) > 0 && s.size() < (4u << 20)) s.append(b, n);
+        while ((n = std::fread(b, 1, sizeof b, f)) > 0 && s.size() < (64u << 20)) s.append(b, n);
         const bool bad = std::ferror(f) != 0;
         std::fclose(f);
         if (bad) return false;

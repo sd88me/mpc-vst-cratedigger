@@ -53,6 +53,10 @@ struct SessionIO
     std::function<bool(const std::string &file, double start, double len, int sr, int ch, std::vector<float> &out, std::string &err)> decode;
 };
 
+// a file as a link the engine and a recipe can hold, and back ("" when it is not one)
+std::string file_url(const std::string &path);
+std::string url_path(const std::string &url);
+
 // What brings a record's pads back: where it came from and where each pad sits in it (no audio). Saved with a project, kept in the crate.
 struct Recipe
 {

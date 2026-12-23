@@ -582,6 +582,7 @@ enum {
     P_PRESET_NEXT,
     P_PRESET_SAVE,
     P_PRESET_DEL,
+    P_SOURCE_LIBRARY,
     NPARAMS
 };
 static const param_t PARAMS[NPARAMS] = {
@@ -1164,4 +1165,5 @@ static const param_t PARAMS[NPARAMS] = {
     {"preset_next", "Dig Preset Next", T_TRIGGER, 0.0f, 1.0f, 0.0f},
     {"preset_save", "Save Dig Preset", T_TRIGGER, 0.0f, 1.0f, 0.0f},
     {"preset_del", "Delete Dig Preset", T_TRIGGER, 0.0f, 1.0f, 0.0f},
+    {"source_library", "Source: Library", T_TRIGGER, 0.0f, 1.0f, 0.0f},
 };
