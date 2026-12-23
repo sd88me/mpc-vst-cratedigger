@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageChops, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mockup_skin_deck as D
+import sources as SRC
 sys.path.insert(0, os.path.join(HERE, "..", "src", "sdk"))
 
 AMBER, AMBER_DIM = "ffffb042", "ffc87428"
@@ -629,39 +630,51 @@ class Deck:
 
     def page_find(self):
         T = self.T
-        p = T.Page("FIND", 2)
+        p = T.Page("SOURCES", 2)
         D.LIVE = False
         im = Image.new("RGBA", (D.W * D.S, D.H * D.S), (20, 18, 17, 255))
         D.wall(im)
         D.deck(im)
-        D.find_console(im)
+        D.sources_console(im)
         self.brand_stamp(im, 1238, 13, h=17)
-        for name, param, box in D.FIND_SRC:   # the input selector: the lit key is the source
-            self.key(p, param, box, lambda m, b, on, name=name: self.source_key(m, b, name, on), toggle=True)
-        for i, (x0, x1) in enumerate(D.FIND_COLS):   # the source's column on the display glows (source: 0 DISCOGS, 1 CHANNEL, 2 YOUTUBE)
-            src = (0, 2, 1)[i]
-            lit = Image.new("RGBA", (x1 - x0 + 8, D.FIND_VFD[3] - D.FIND_VFD[1] - 12), (0, 0, 0, 0))
-            ImageDraw.Draw(lit).rounded_rectangle((0, 0, lit.width - 1, lit.height - 1), 3, fill=(255, 150, 40, 34), outline=(255, 176, 66, 110))
-            p.kids.append(T.entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.save(lit, "srclit_%d.png" % i)},
-                                  "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/%d/5/%s" % (src, T.P("source"))]))
-            if i == 0:      # LIBRARY digs with the same filters
-                p.kids.append(T.entry("source library", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.save(lit, "srclit_0.png")},
-                                      "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/4/5/%s" % T.P("source")]))
-        for j, key in enumerate(("genre", "style", "decade", "country")):
-            p.lcd_text(key, 736, 130 + j * 22, 106, size=15, h=22, handle="Text", colour=AMBER)
-        p.lcd_text("music", 878, 132, 152, size=19, h=28, just=CEN, handle="Text", colour=AMBER)
-        for cx, cap, key in D.FIND_FADERS:   # the readout straight above its fader
-            p.lcd_text(key, cx - 48, 189, 96, size=19, h=28, just=CEN, handle="Text", colour=AMBER)
-            self.fader(p, key, cx, *D.FIND_FADER_Y)
-        p.lcd_text("channel", 1070, 140, 172, size=14, h=24, handle="Text", colour=AMBER)
-        for cx, cap, key in D.FIND_KNOBS:
-            self.knob(p, key, cx, 312, 38)
-            self.black_arrow(p, key + "_prev", (cx - 58, 362, cx - 3, 406), "l")
-            self.black_arrow(p, key + "_next", (cx + 3, 362, cx + 58, 406), "r")
-        self.key(p, "music_btn", D.FIND_MUSIC, lambda m, b, on: self.music_key(m, b, on), toggle=True)
+
+        def art(w, h, draw):          # a picture drawn at the art's scale
+            a = Image.new("RGBA", (w * D.S, h * D.S), (0, 0, 0, 0))
+            draw(a)
+            return a.resize((w, h), Image.LANCZOS)
+
+        def show(name, img, x, y, src):
+            p.kids.append(T.entry(name, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img[0]}, "%d %d %d %d" % (x, y, *img[1]), ind=SRC.when(T, src)))
+
+        for (name, param), (x0, x1) in zip(SRC.KEYS, D.SRC_BOX):   # the input selector: the lit key is the source
+            self.key(p, param, (x0, D.SRC_Y[0], x1, D.SRC_Y[1]), lambda m, b, on, name=name: self.source_key(m, b, name, on), toggle=True)
+        for x, cap, key in D.SRC_FILTERS:
+            p.lcd_text(key, x, 196, 146 if x < 1100 else 138, size=14, h=20, handle="Text", colour=AMBER)
+        shade = (self.save(Image.new("RGBA", (576, 38), (16, 8, 6, 165)), "src_shade.png"), (576, 38))
+        shade1 = (self.save(Image.new("RGBA", (142, 38), (16, 8, 6, 165)), "src_shade1.png"), (142, 38))
+        lamp = (self.save(art(20, 20, lambda a: (D.circle(ImageDraw.Draw(a, "RGBA"), (10, 10), 8, fill=(255, 150, 40, 80)),
+                                                 D.circle(ImageDraw.Draw(a, "RGBA"), (10, 10), 4.2, fill=(255, 190, 80), outline=(60, 32, 10)))), "src_lamp.png"), (20, 20))
+        for src, (what, uses) in SRC.INFO.items():      # what the source is, the settings it uses; the others go dim
+            txt = art(576, 52, lambda a: (D.text(a, (8, 16), what, 18, D.AMBER, anchor="lm"), D.text(a, (8, 40), uses, 11, D.AMBER_DIM, anchor="lm", spacing=0.6)))
+            show("info %d" % src, (self.save(txt, "src_info_%d.png" % src), (576, 52)), 664, 114, src)
+            if src not in SRC.FILTERS:
+                show("dim %d" % src, shade, 664, 170, src)
+            elif src in SRC.NO_COUNTRY:
+                show("dim %d" % src, shade1, 1096, 170, src)
+            for group, used in SRC.USED.items():
+                if src in used:
+                    show("%s %d" % (group, src), lamp, round(D.SRC_LAMPS[group][0]) - 10, D.SRC_LAMPS[group][1] - 10, src)
         x0, y0, x1, y1 = D.FIND_TEXT
-        p.lcd_text("query", x0 + 60, (y0 + y1) / 2, x1 - x0 - 130, size=22, h=34, colour=AMBER)
+        p.lcd_text("query", x0 + 20, (y0 + y1) / 2, x1 - x0 - 100, size=22, h=34, colour=AMBER)
         self.tap(p, "keys", D.FIND_TEXT, pad=0, name="type_panel")   # the text panel is the key: tap to type
+        for cx, cap, key in D.SRC_FADERS:                          # the readout straight above its fader
+            p.lcd_text(key, cx - 46, 337, 92, size=14, h=22, just=CEN, handle="Text", colour=AMBER)
+            self.fader(p, key, cx, *D.SRC_FADER_Y)
+        self.key(p, "music_btn", D.SRC_MUSIC, lambda m, b, on: self.music_key(m, b, on), toggle=True)
+        p.lcd_text("channel", 1080, 337, 157, size=13, h=22, just=CEN, handle="Text", colour=AMBER)
+        self.knob(p, "channel", *D.SRC_KNOB)
+        self.black_arrow(p, "channel_prev", (1084, 462, 1152, 506), "l")
+        self.black_arrow(p, "channel_next", (1164, 462, 1232, 506), "r")
         self.key(p, "skin", D.SKIN_BOX, lambda m, b, on: D.deck_key(m, "skin", lit=on, box=b), toggle=True)
         self.deck_parts(p)
         self.crate_parts(p, "find_search")
@@ -673,7 +686,7 @@ class Deck:
     def music_key(im, b, on):
         """MUSIC ONLY: a silver key level with the length knobs, its lamp at the corner."""
         D.key(im, b, "silver", None, lamp=on)
-        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), "MUSIC ONLY", 13, (36, 36, 34), spacing=1.0)
+        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), "MUSIC ONLY", 12, (36, 36, 34), spacing=0.8)
 
     @staticmethod
     def source_key(im, b, name, on):
@@ -799,6 +812,8 @@ def preview(T, deck):
             x, y, w, h = [float(v) for v in e["bounds"]["bounds"].split()]
             if any(kb in i for i in e["bounds"].get("additionalInvalidatingHandles", [])):
                 continue                                           # the popup keyboard: hidden
+            if T.hidden(e):
+                continue
             rp = e["handle remapping"]["map"][0]["value"] if e["handle remapping"]["map"] else ""
             key = T.LOCK[int(rp.split()[1])] if rp else ""
             if cd["type"] == "Image" and cd["name"].startswith("art "):
@@ -821,7 +836,7 @@ def preview(T, deck):
                     sd, dd = sub["componentData"], sub["componentData"]["data"]
                     sx, sy, sw, sh = [float(v) for v in sub["bounds"]["bounds"].split()]
                     if sd["type"] == "Button":
-                        lit = key in ("speed_33", "transport_sync", "skin", "source_youtube", "result_1")
+                        lit = key in ("speed_33", "transport_sync", "skin", "source_library", "result_1")
                         paste(dd["onImage"] if lit else dd["offImage"], x + sx, y + sy, sw, sh)
                     elif sd["type"] == "Knob" and "filmStrip" in dd:
                         paste(dd["filmStrip"], x + sx, y + sy, sw, sh, 40 if key == "gain" else 5 if key == "arm" else 22, dd["numFrames"])

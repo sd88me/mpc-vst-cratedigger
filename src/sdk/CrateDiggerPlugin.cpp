@@ -115,8 +115,8 @@ struct Engine {
     int tint = 0;                         /* the centre label's colour, 0..23 (from the cover art when there is one) */
     unsigned char wave[cd::ENV_COLS];     /* the SAMPLE tab's waveform: per column, zone * 16 + height (0..47) */
     unsigned short art[ART_CELLS];        /* the deck skin's label display: the cover, 16 x 16 dots, each 8-level RGB (art_index) */
-    int source = SRC_DISCOGS;             /* FIND tab: where SEARCH digs */
-    int min_len = 0, max_len = MAX_LEN_15;   /* FIND tab: indices into MIN_LENS / MAX_LENS; a new instance leaves mixes and whole sides out */
+    int source = SRC_DISCOGS;             /* SOURCES tab: where SEARCH digs */
+    int min_len = 0, max_len = MAX_LEN_15;   /* SOURCES tab: indices into MIN_LENS / MAX_LENS; a new instance leaves mixes and whole sides out */
     bool music = false;                   /* YOUTUBE tab: YouTube Music songs only */
     int chan = 0;                         /* index into channels */
     std::vector<Channel> channels;        /* channels.txt, reloaded when its mtime changes */
@@ -389,7 +389,7 @@ static void type_key(Plugin *p, const char *k) {
     else if (k[0] && !k[1] && p->query.size() < QUERY_MAX) p->query += (char)std::tolower((unsigned char)k[0]);
 }
 
-/* find=false: the FILTERS tab, always a Discogs dig on the five filters. find=true: the FIND tab, which also sends the source,
+/* find=false: the FILTERS tab, always a Discogs dig on the five filters. find=true: the SOURCES tab, which also sends the source,
  * the typed text and the chosen channel (the daemon routes on "source"; for Discogs the text joins the filters). */
 static void library_ask(Plugin *p) {
     cd::LibraryQuery q;
@@ -978,6 +978,10 @@ public:
             default: addParam(mpc::intParam(s.key, s.name, 0, 1, 0)); break;             // triggers, option, slots
             }
         }
+        // the MPC's own PRESET menu: "Default" (it changes nothing) and a slot per saved dig preset. The number of slots is fixed when the plugin
+        // loads; the names are asked for each time (cdDispatcher)
+        addProgram("Default", {});
+        for (int i = 0; i < cd::PresetBook::MAX; ++i) addProgram("-", {});
         shown_.assign((size_t)NPARAMS, std::string());
         held_ = new std::atomic<bool>[(size_t)NPARAMS];
         release_ = new std::atomic<bool>[(size_t)NPARAMS];
@@ -1928,6 +1932,25 @@ private:
     }
 
 public:
+    // ---- the MPC's PRESET menu (UI thread) ---------------------------------------------------------------------------------------------
+    int menuCurrent() { std::lock_guard<std::mutex> lk(e_.lock); return preset_index(&e_); }
+    std::string menuName(int i)
+    {
+        std::lock_guard<std::mutex> lk(e_.lock);
+        if (i == 0) { LOG("the PRESET menu was listed\n"); return "Default"; }
+        return i <= (int)e_.presets.size() ? e_.presets[(size_t)i - 1].name : std::string("-");
+    }
+    void menuPick(int i)
+    {
+        std::lock_guard<std::mutex> lk(e_.lock);
+        // opening a project, the host may also name the preset it was saved with: the project's own settings have the last word
+        if (loading_.load() || now_ms() - loadedAt_.load() < 3000) { LOG("PRESET menu: %d while a project opens, left alone\n", i); return; }
+        if (i < 1 || i > (int)e_.presets.size()) return;      // Default, or an empty slot
+        pendingAt_.store(0);
+        preset_pick(&e_, i);
+        dirty_.store(true);
+    }
+    std::atomic<long long> loadedAt_{-100000};
 #ifdef CD_TEST
     Engine &engine() { return e_; }
     void passNow() { uiPass(true); }
@@ -1985,10 +2008,20 @@ VstIntPtr cdDispatcher(AEffect *e, VstInt32 opcode, VstInt32 index, VstIntPtr va
             p->loading_.store(true);
             const VstIntPtr r = g_origDispatcher(e, opcode, index, value, ptr, opt);
             p->loading_.store(false);
+            p->loadedAt_.store(now_ms());
             p->requestResync();
             return r;
         }
         return p->loadLegacy(static_cast<const char *>(ptr), (size_t)value) ? 1 : 0;
+    }
+    if (e->object)
+    {
+        CrateDigger *p = static_cast<CrateDigger *>(e->object);
+        auto name = [&](int i) { const std::string s = p->menuName(i); std::strncpy(static_cast<char *>(ptr), s.c_str(), kVstMaxProgNameLen); static_cast<char *>(ptr)[kVstMaxProgNameLen] = 0; };
+        if (opcode == effSetProgram) { p->menuPick((int)value); return 0; }
+        if (opcode == effGetProgram) return p->menuCurrent();
+        if (opcode == effGetProgramName && ptr) { const int i = p->menuCurrent(); if (i) name(i); else std::strcpy(static_cast<char *>(ptr), "Default"); return 0; }
+        if (opcode == effGetProgramNameIndexed) { if (!ptr || index < 0 || index > cd::PresetBook::MAX) return 0; name(index); return 1; }
     }
     if (opcode == effGetParamDisplay && e->object && ptr && index >= 0 && index < NPARAMS && PARAMS[index].type != T_TRIGGER)
     {

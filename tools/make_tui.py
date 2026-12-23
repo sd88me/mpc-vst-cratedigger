@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from PIL import Image, ImageDraw, ImageFilter
 import mockup_skin as M
+import sources as SRC
 from tui_lib import *
 
 ROOT = os.path.dirname(HERE)
@@ -546,63 +547,77 @@ def selector(c, p, cx, cy, key, name, gap=None, r=28):
     arrow(p, key + "_next", "►", cx + 44, cy + 66, w=72, h=44, size=20)
 
 
+SOURCE_FILTERS = [(72, "GENRE", "genre"), (372, "STYLE", "style"), (672, "DECADE", "decade"), (972, "COUNTRY", "country")]
+SOURCE_BOXES = [(40, 358, 430, 480, "ONLINE"), (40, 494, 430, 616, "YOURS"), (444, 358, 780, 616, "LENGTH"), (794, 358, 918, 616, "YOUTUBE"),
+                (930, 358, 1104, 616, "CHANNEL"), (1116, 358, 1240, 616, "SEARCH")]        # tools/blender/cd_panel.py build_find draws the same
+SOURCE_KEYS = [(113, 424), (235, 424), (357, 424), (174, 560), (296, 560)]
+SOURCE_LAMPS = {"length": (571, 376), "youtube": (818, 376), "channel": (979, 376)}
+
+
 def build_find():
-    c = page_canvas("FIND")
-    p = Page("FIND", 2)
+    """SOURCES: where SEARCH digs (ONLINE | YOURS), the text, and the settings grouped by what they do, each group with a lamp that is lit while the
+    picked source uses it (tools/sources.py)."""
+    c = page_canvas("FIND")              # the art's file is still called find_bg.png
+    p = Page("SOURCES", 2)
     M.lcd(c, (40, 82, 1240, 349))
     lcd_header_static(c, 66, 112, 1212)
     lcd_header_live(p, 66, 112, 1212)
-    # the LCD in three columns, each directly above its panel: DISCOGS, YOUTUBE, and CHANNEL (an extension of YOUTUBE, searching one channel)
-    cols = [(66, 290, "DISCOGS", 0), (330, 712, "YOUTUBE", 2), (744, 1212, "CHANNEL", 1)]
-    for i, (x0, x1, title, src) in enumerate(cols):
-        M.lt(c, (x0 + 6, 196), title, 15)
-        c.d.line([((x0 - 14) * S, 186 * S), ((x0 - 14) * S, 292 * S)], fill=M.LCD_DIM + (120,), width=S) if i else None
-        lit = Image.new("RGBA", (x1 - x0, 26), (0, 0, 0, 0))
-        ImageDraw.Draw(lit).rounded_rectangle((0, 0, x1 - x0 - 1, 25), 3, fill=(20, 70, 30, 120))
-        p.kids.append(entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": save(lit, "srclit_%d.png" % i)},
-                            "%d 184 %d 26" % (x0, x1 - x0), ind=["IndexedEnabling/%d/5/%s" % (src, P("source"))]))
-    for j, (key, cap) in enumerate([("genre", "GENRE"), ("style", "STYLE"), ("decade", "DECADE"), ("country", "COUNTRY")]):
-        M.lt(c, (72, 224 + j * 20), cap, 11, dim=True)
-        p.lcd_text(key, 146, 224 + j * 20, 140, size=15, h=22, handle="Text")
-    M.lt(c, (336, 226), "LENGTH", 11, dim=True)
-    p.lcd_text("min_len", 410, 228, 100, size=20, h=28, handle="Text")
-    M.lt(c, (514, 228), "-", 20)
-    p.lcd_text("max_len", 530, 228, 100, size=20, h=28, handle="Text")
-    M.lt(c, (336, 260), "MUSIC ONLY", 11, dim=True)
-    p.lcd_text("music", 440, 262, 150, size=20, h=28, handle="Text")
-    M.lt(c, (750, 226), "NAME", 11, dim=True)
-    p.lcd_text("channel", 805, 228, 400, size=20, h=28, handle="Text")
+
+    def show(name, img, x, y, w, h, src):
+        p.kids.append(entry(name, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img}, "%d %d %d %d" % (x, y, w, h), ind=SRC.when(sys.modules[__name__], src)))
+
+    for x, cap, key in SOURCE_FILTERS:
+        M.lt(c, (x, 252), cap, 11, dim=True)
+        p.lcd_text(key, x, 274, 270, size=18, h=26, handle="Text")
     c.d.rectangle([66 * S, 298 * S, 1214 * S, 299 * S], fill=M.LCD_DIM)
     M.lt(c, (72, 319), "TEXT", 12, dim=True)
     p.lcd_text("query", 130, 319, 1080, size=24, h=34)
     touch = save(Image.new("RGBA", (8, 8), (0, 0, 0, 4)), "touch.png")   # the text line is a key too: tap it to type (alpha 4: touches need some)
     tap_def("cd_type_line", touch, 1148, 34)
     p.kids.append(entry("type line", "cd_type_line", {"version": 1, "handleName": "Data"}, "66 302 1148 34", remap=P("keys")))
-    # lower half: DISCOGS | YOUTUBE with its CHANNEL extension (one section) | the SEARCH keys stacked at the far right
-    TOP, BOT = 358, 616
-    M.brushed(c, (40, TOP, 290, BOT))
-    M.bracket(c, 56, 274, TOP + 16, "DISCOGS  /  YOURS")
-    p.key("source_discogs", "DISCOGS", "cream", 165, 418, 160, 52, size=15, toggle=True, lamp="red")
-    c.t((165, 598), "THE FIRST TWO USE THE FILTERS TAB", 8, M.INK)
-    p.key("source_library", "LIBRARY", "cream", 165, 486, 160, 52, size=15, toggle=True, lamp="red")
-    p.key("source_crate", "MY CRATE", "cream", 165, 554, 160, 52, size=15, toggle=True, lamp="red")
-    M.brushed(c, (304, TOP, 1090, BOT))
-    M.bracket(c, 320, 712, TOP + 16, "YOUTUBE   (LENGTHS: LIBRARY TOO)")
-    c.line([(724, TOP + 10), (724, BOT - 10)], (96, 94, 86), 1)
-    M.bracket(c, 736, 1074, TOP + 16, "YOUTUBE CHANNEL")
-    p.key("source_youtube", "YOUTUBE", "cream", 400, 424, 150, 64, size=15, toggle=True, lamp="red")
-    p.key("music_btn", "MUSIC ONLY", "cream", 616, 424, 150, 64, size=13, toggle=True, lamp="red")
-    selector(c, p, 400, 516, "min_len", "MIN LENGTH")
-    selector(c, p, 616, 516, "max_len", "MAX LENGTH")
-    p.key("source_channel", "CHANNEL", "cream", 905, 424, 170, 64, size=15, toggle=True, lamp="red")
-    selector(c, p, 905, 516, "channel", "CHANNEL  (CHANNELS.TXT)")
-    M.brushed(c, (1104, TOP, 1240, BOT))
-    M.bracket(c, 1116, 1228, TOP + 16, "SEARCH")
-    p.key("keys", "KEYBOARD", "dark", 1172, 440, 112, 84, size=13)
-    p.key("find_search", "SEARCH", "red", 1172, 556, 112, 84, size=15)
+    for x0, y0, x1, y1, title in SOURCE_BOXES:
+        M.brushed(c, (x0, y0, x1, y1))
+        M.bracket(c, x0 + 16, x1 - 16, y0 + 16, title)
+    veils = {}                                                       # the LCD's own green over what the source does not use, soft at the edges
+    for w in (1148, 240):
+        m = Image.new("L", (w, 50), 0)
+        ImageDraw.Draw(m).rectangle((8, 7, w - 9, 42), fill=175)
+        v = Image.new("RGBA", (w, 50), (110, 200, 104, 0))
+        v.putalpha(m.filter(ImageFilter.GaussianBlur(4)))
+        veils[w] = save(v, "src_veil_%d.png" % w)
+    for src, (what, uses) in SRC.INFO.items():
+        im = Image.new("RGBA", (1148 * S, 54 * S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.text((6 * S, 15 * S), what, font=M.ImageFont.truetype(M.TIT, 21 * S), fill=(8, 38, 14, 255), anchor="lm")
+        d.text((6 * S, 41 * S), uses, font=M.ImageFont.truetype(M.TIT, 14 * S), fill=(8, 38, 14, 190), anchor="lm")
+        show("info %d" % src, save(im.resize((1148, 54), Image.LANCZOS), "src_info_%d.png" % src), 66, 184, 1148, 54, src)
+        if src not in SRC.FILTERS:
+            show("dim %d" % src, veils[1148], 66, 242, 1148, 50, src)
+        elif src in SRC.NO_COUNTRY:
+            show("dim %d" % src, veils[240], SOURCE_FILTERS[3][0] - 6, 242, 240, 50, src)
+        if BL["on"]:
+            for group, used in SRC.USED.items():
+                if src in used:
+                    x, y = SOURCE_LAMPS[group]
+                    show("%s %d" % (group, src), save(bl_part("lamp_on", 20, 20), "src_lamp_s.png"), x - 10, y - 10, 20, 20, src)
+    for (name, param), (cx, cy) in zip(SRC.KEYS, SOURCE_KEYS):
+        p.key(param, name, "cream", cx, cy, 112, 48, size=13, toggle=True, lamp="amber")
+    green = "ff9ef0a8"
+    CEN = "horizontallyCentred verticallyCentred"
+    for cx, key, name in ((528, "min_len", "MIN"), (696, "max_len", "MAX"), (1017, "channel", "FROM CHANNELS.TXT")):
+        c.t((cx, 392), name, 10, M.INK, "mm", "tb")
+        p.lcd_text(key, cx - 74, 414, 148, size=13, h=22, just=CEN, handle="Text", colour=green)
+        M.knob(c, cx, 478, 28, 0.0, None, big=True, numbers=False, only_ruler=True)
+        add_knob(p, key, cx, 478, 28)
+        arrow(p, key + "_prev", "◄", cx - 44, 578, w=72, h=44, size=20)
+        arrow(p, key + "_next", "►", cx + 44, 578, w=72, h=44, size=20)
+    p.key("music_btn", "MUSIC ONLY", "cream", 856, 430, 112, 48, size=12, toggle=True, lamp="amber")
+    c.t((856, 474), "SONGS, NOT VIDEOS", 8, M.INK)
+    p.key("keys", "KEYBOARD", "dark", 1178, 440, 112, 84, size=13)
+    p.key("find_search", "SEARCH", "red", 1178, 556, 112, 84, size=15)
     add_master(p)
     skin_key(p)
-    p.qgroup((316, 356, 1240, 530), ["source", "channel", "min_len", "max_len"])
+    p.qgroup((440, 356, 1108, 530), ["source", "channel", "min_len", "max_len"])
     p.qgroup((40, 540, 1240, 616), ["music", "keys", "find_search", "gain"])
     add_keyboard(p)
     return p, c
@@ -788,12 +803,22 @@ def overlay_defs():
 
 SAMPLE = {"now_playing": "OPEN SESAME - TREVOR NOVA", "status": "STREAMING", "time": "0:42", "search_status": "DONE - 12 RESULTS IN 3.1S", "query": "AMEN BREAK_",
           "genre": "ELECTRONIC", "style": "ACID HOUSE", "decade": "1990s", "region": "EUROPE", "country": "GERMANY", "source": "YOUTUBE", "channel": "NONE - SEE CHANNELS.TXT",
-          "min_len": "ANY", "max_len": "ANY", "music": "OFF", "sample_status": "94.0 BPM  Am  READY", "sel_info": "PAD 3  1:02.0 - 1:12.2  94.0 BPM  Am",
+          "min_len": "ANY", "max_len": "15 MIN", "music": "OFF", "sample_status": "94.0 BPM  Am  READY", "sel_info": "PAD 3  1:02.0 - 1:12.2  94.0 BPM  Am",
           "pad_len": "4 BARS", "quantize": "BAR", "pad_mode": "ONE SHOT", "base_note": "C1", "preset": "ACID HOUSE 1990S GERMANY",
           **{"pad_info_%d" % i: t for i, t in enumerate(["LOOP 4 BARS Am", "FULL MIX 4 BARS Am", "MELODIC 4 BARS Am", "LOOP 4 BARS C",
                                                         "LOOP 4 BARS Am", "LOOP 4 BARS F", "BREAK 2 BARS", "WILD SLOW 1 BAR E"], 1)}}
 ROWS = ["01  OPEN SESAME - TREVOR NOVA  1996  4:12", "02  AMEN BREAK - THE WINSTONS  1969  2:05", "03  ACID TRACKS - PHUTURE  1987  6:55", "04  DEEP SPACE - NOVA  1994  5:40",
         "05  MOVE YOUR BODY - MARSHALL  1986  3:30", "06  STRINGS OF LIFE - RHYTHIM  1987  5:12", "07  NO WAY BACK - ADONIS  1986  4:49", "08  (UNTITLED)  1991  7:03"]
+
+
+def hidden(e):
+    """Offline previews: is this one of a set that shows one at a time, and not its turn? (LIBRARY picked, pad 1 selected)"""
+    state = {"source": SRC.LIBRARY, "pad_sel": 0}
+    for i in e["bounds"].get("additionalInvalidatingHandles", []):
+        v = i.split("/")
+        if v[0] == "IndexedEnabling" and LOCK[int(v[3].split()[1])] in state and int(v[1]) != state[LOCK[int(v[3].split()[1])]]:
+            return True
+    return False
 
 
 def preview(pages, tabs):
@@ -808,7 +833,11 @@ def preview(pages, tabs):
             if "--nokb" in sys.argv and (cd["name"] == "noop" or cd["type"].startswith("cd_kb_") or cd["type"] == "cd_kbplate"
                                          or "IndexedEnabling/1/2/%s" % P("kb") in e["bounds"].get("additionalInvalidatingHandles", [])):
                 continue
-            if cd["type"] == "Image" and cd["data"].get("imageType") == "FilmStrip":
+            if hidden(e):
+                continue
+            if cd["type"] == "Image" and cd["data"].get("imageType") == "Regular":
+                im.alpha_composite(Image.open(os.path.join(OUT, cd["data"]["image"])).convert("RGBA").resize((int(w), int(h))), (int(x), int(y)))
+            elif cd["type"] == "Image" and cd["data"].get("imageType") == "FilmStrip":
                 st = Image.open(os.path.join(OUT, cd["data"]["image"])).convert("RGBA")
                 n = cd["data"]["numFrames"]
                 fr = st.crop((0, st.height // n * 6, st.width, st.height // n * 7))

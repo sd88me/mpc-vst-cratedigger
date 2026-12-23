@@ -419,22 +419,23 @@ def build_filters(with_parts=True):
 
 
 def build_find(with_parts=True):
+    """SOURCES (make_tui.py build_find has the same boxes, keys and lamps)."""
     plate_with_holes([(640, 215.5, 1216, 283, 9)])
     screen((40, 82, 1240, 349)); case_rim(); brand(with_parts)
     lcd_header(with_parts)
-    lcd_legends([("DISCOGS", 72, 196, 15, "LEFT"), ("YOUTUBE", 336, 196, 15, "LEFT"), ("CHANNEL", 750, 196, 15, "LEFT"),
-                 ("LENGTH", 336, 226, 11, "LEFT"), ("-", 514, 228, 20, "LEFT"), ("MUSIC ONLY", 336, 260, 11, "LEFT"), ("NAME", 750, 226, 11, "LEFT"), ("TEXT", 72, 319, 12, "LEFT")]
-                + [(c, 72, 224 + j * 20, 11, "LEFT") for j, c in enumerate(["GENRE", "STYLE", "DECADE", "COUNTRY"])])
-    for x in (316, 730): line(x, 186, x, 292, 1.0, m=M_LEGEND, z=ZS)
+    lcd_legends([(cap, x, 252, 11, "LEFT") for x, cap in ((72, "GENRE"), (372, "STYLE"), (672, "DECADE"), (972, "COUNTRY"))] + [("TEXT", 72, 319, 12, "LEFT")])
     line(66, 298.5, 1214, 298.5, 1.8, m=M_LEGEND, z=ZS)
-    label_box(40, 358, 290, 616, "DISCOGS  /  YOURS"); label_box(304, 358, 716, 616, "YOUTUBE   (LENGTHS: LIBRARY TOO)"); label_box(732, 358, 1090, 616, "YOUTUBE CHANNEL"); label_box(1104, 358, 1240, 616, "SEARCH")
-    T("THE FIRST TWO USE THE FILTERS TAB", 165, 598, 8, m=M_LEGEND)
-    items = [(165, 418, 160, 52, "cream", "DISCOGS", "red"), (165, 486, 160, 52, "cream", "LIBRARY", "red"), (165, 554, 160, 52, "cream", "MY CRATE", "red"), (400, 424, 150, 64, "cream", "YOUTUBE", "red"), (616, 424, 150, 64, "cream", "MUSIC ONLY", "red"),
-             (905, 424, 170, 64, "cream", "CHANNEL", "red"), (1172, 440, 112, 84, "dark", "KEYBOARD", None), (1172, 556, 112, 84, "red", "SEARCH", None)]
-    for cx, name in ((400, "MIN LENGTH"), (616, "MAX LENGTH"), (905, "CHANNEL  (CHANNELS.TXT)")):
-        T(name, cx, 466, 10, m=M_LEGEND); knob_static(cx, 516, 28)
-        items += [(cx - 44, 582, 72, 44, "cream", "<", None), (cx + 44, 582, 72, 44, "cream", ">", None)]
-        if with_parts: knob_cap(cx, 516, 28, 0.0)
+    for x0, y0, x1, y1, t in ((40, 358, 430, 480, "ONLINE"), (40, 494, 430, 616, "YOURS"), (444, 358, 780, 616, "LENGTH"), (794, 358, 918, 616, "YOUTUBE"),
+                              (930, 358, 1104, 616, "CHANNEL"), (1116, 358, 1240, 616, "SEARCH")): label_box(x0, y0, x1, y1, t)
+    items = [(cx, cy, 112, 48, "cream", lab, "amber") for cx, cy, lab in ((113, 424, "DISCOGS"), (235, 424, "YOUTUBE"), (357, 424, "CHANNEL"), (174, 560, "LIBRARY"), (296, 560, "MY CRATE"),
+                                                                             (856, 430, "MUSIC ONLY"))]
+    items += [(1178, 440, 112, 84, "dark", "KEYBOARD", None), (1178, 556, 112, 84, "red", "SEARCH", None)]
+    T("SONGS, NOT VIDEOS", 856, 474, 8, m=M_LEGEND)
+    for cx, name in ((528, "MIN"), (696, "MAX"), (1017, "FROM CHANNELS.TXT")):
+        T(name, cx, 392, 9, m=M_LEGEND); rbox(152, 22, 0.01, cx, 414, 0.0, M_WELL); knob_static(cx, 478, 28)
+        items += [(cx - 44, 578, 72, 44, "cream", "<", None), (cx + 44, 578, 72, 44, "cream", ">", None)]
+        if with_parts: knob_cap(cx, 478, 28, 0.0)
+    for cx, cy in ((571, 376), (818, 376), (979, 376)): lamp_static(cx, cy); lamp_cap(cx, cy, False)
     seats(items, with_parts)
 
 

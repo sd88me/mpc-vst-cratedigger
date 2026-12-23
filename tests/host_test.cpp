@@ -294,6 +294,25 @@ int main(void) {
         s2->setP(s2, P_PRESET_PREV, 1.0f); settle();
         CHECK(text(s2, P_PRESET) == name && text(s2, P_DECADE) == dec && text(s2, P_SOURCE) == "YOUTUBE" && s2->getP(s2, P_CHOKE) < 0.5f && text(s2, P_GENRE) == g,
               "after loading: '%s' %s %s", text(s2, P_PRESET).c_str(), text(s2, P_DECADE).c_str(), text(s2, P_SOURCE).c_str());
+        /* the MPC's own PRESET menu lists them; picking one loads it, Default and an empty slot do nothing, opening a project is left alone */
+        {
+            auto slot = [&](int i) { char b[128] = {0}; s2->d(s2, 29, i, 0, b, 0); return std::string(b); };
+            CHECK(s2->np == 65 && slot(0) == "Default" && slot(1) == name && slot(2) != "-" && slot(3) == "-", "the menu: %d '%s' '%s' '%s' '%s'", s2->np, slot(0).c_str(), slot(1).c_str(), slot(2).c_str(), slot(3).c_str());
+            CHECK(s2->d(s2, 3, 0, 0, nullptr, 0) == 1, "the menu's current preset");
+            s2->d(s2, 2, 0, 2, nullptr, 0); settle();
+            CHECK(text(s2, P_PRESET) != name && text(s2, P_SOURCE) == "DISCOGS" && s2->d(s2, 3, 0, 0, nullptr, 0) == 2, "after picking the second: '%s'", text(s2, P_PRESET).c_str());
+            s2->d(s2, 2, 0, 0, nullptr, 0); s2->d(s2, 2, 0, 9, nullptr, 0); settle();
+            CHECK(text(s2, P_SOURCE) == "DISCOGS", "Default or an empty slot changed something");
+            void *k = nullptr;
+            const intptr_t n = s2->d(s2, 23, 0, 0, &k, 0);
+            const std::string st((const char *)k, (size_t)n);
+            s2->d(s2, 24, 0, (intptr_t)st.size(), (void *)st.data(), 0);
+            s2->d(s2, 2, 0, 1, nullptr, 0); settle();
+            CHECK(text(s2, P_SOURCE) == "DISCOGS", "the menu wrote over a project being opened");
+            settle(3000);
+            s2->d(s2, 2, 0, 1, nullptr, 0); settle();
+            CHECK(text(s2, P_PRESET) == name && text(s2, P_DECADE) == dec, "picking the first again: '%s'", text(s2, P_PRESET).c_str());
+        }
         settle(1300);
         CHECK(text(s1, P_PRESET) == "NO PRESET", "the other instance: '%s'", text(s1, P_PRESET).c_str());
         s2->setP(s2, P_PRESET_DEL, 1.0f); settle();
