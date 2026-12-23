@@ -427,7 +427,7 @@ def build_find(with_parts=True):
                 + [(c, 72, 224 + j * 20, 11, "LEFT") for j, c in enumerate(["GENRE", "STYLE", "DECADE", "COUNTRY"])])
     for x in (316, 730): line(x, 186, x, 292, 1.0, m=M_LEGEND, z=ZS)
     line(66, 298.5, 1214, 298.5, 1.8, m=M_LEGEND, z=ZS)
-    label_box(40, 358, 290, 616, "DISCOGS  /  YOURS"); label_box(304, 358, 716, 616, "YOUTUBE"); label_box(732, 358, 1090, 616, "YOUTUBE CHANNEL"); label_box(1104, 358, 1240, 616, "SEARCH")
+    label_box(40, 358, 290, 616, "DISCOGS  /  YOURS"); label_box(304, 358, 716, 616, "YOUTUBE   (LENGTHS: LIBRARY TOO)"); label_box(732, 358, 1090, 616, "YOUTUBE CHANNEL"); label_box(1104, 358, 1240, 616, "SEARCH")
     T("THE FIRST TWO USE THE FILTERS TAB", 165, 598, 8, m=M_LEGEND)
     items = [(165, 418, 160, 52, "cream", "DISCOGS", "red"), (165, 486, 160, 52, "cream", "LIBRARY", "red"), (165, 554, 160, 52, "cream", "MY CRATE", "red"), (400, 424, 150, 64, "cream", "YOUTUBE", "red"), (616, 424, 150, 64, "cream", "MUSIC ONLY", "red"),
              (905, 424, 170, 64, "cream", "CHANNEL", "red"), (1172, 440, 112, 84, "dark", "KEYBOARD", None), (1172, 556, 112, 84, "red", "SEARCH", None)]

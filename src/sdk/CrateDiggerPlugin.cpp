@@ -78,7 +78,9 @@ static const size_t QUERY_MAX = 48;       /* typed search text, characters */
 static const size_t CHANNELS_MAX = 16;
 /* YOUTUBE tab: the length window (minutes; 0 = any) and the music-only switch, for the channel and YouTube sources. */
 static const int MIN_LENS[] = {0, 1, 2, 3, 5, 10};
-static const int MAX_LENS[] = {0, 5, 6, 10, 15, 20, 30, 60};
+static constexpr int MAX_LENS[] = {0, 5, 6, 10, 15, 20, 30, 60};
+static const int MAX_LEN_15 = 4;
+static_assert(MAX_LENS[MAX_LEN_15] == 15, "the default of MAX LENGTH");
 static const int NMIN_LENS = (int)(sizeof MIN_LENS / sizeof *MIN_LENS), NMAX_LENS = (int)(sizeof MAX_LENS / sizeof *MAX_LENS);
 static const long KEY_REPEAT_MS = 150;
 static const long TAP_GAP_MS = 300;   /* same popup key twice inside this is one tap */
@@ -114,7 +116,7 @@ struct Engine {
     unsigned char wave[cd::ENV_COLS];     /* the SAMPLE tab's waveform: per column, zone * 16 + height (0..47) */
     unsigned short art[ART_CELLS];        /* the deck skin's label display: the cover, 16 x 16 dots, each 8-level RGB (art_index) */
     int source = SRC_DISCOGS;             /* FIND tab: where SEARCH digs */
-    int min_len = 0, max_len = 0;         /* YOUTUBE tab: indices into MIN_LENS / MAX_LENS */
+    int min_len = 0, max_len = MAX_LEN_15;   /* FIND tab: indices into MIN_LENS / MAX_LENS; a new instance leaves mixes and whole sides out */
     bool music = false;                   /* YOUTUBE tab: YouTube Music songs only */
     int chan = 0;                         /* index into channels */
     std::vector<Channel> channels;        /* channels.txt, reloaded when its mtime changes */
@@ -959,7 +961,7 @@ public:
                        : i == P_REGION ? N_CRATEDIG_REGIONS : i == P_COUNTRY ? maxCountry : i == P_PAGE ? MAX_PAGES : i == P_PRESET ? cd::PresetBook::MAX + 1 : i == P_SOURCE ? NSOURCES
                        : i == P_CHANNEL ? (int)CHANNELS_MAX : i == P_MIN_LEN ? NMIN_LENS : i == P_MAX_LEN ? NMAX_LENS
                        : i == P_PAD_SEL ? cd::NPADS : i == P_PAD_LEN ? NPAD_BEATS : i == P_QUANTIZE || i == P_PAD_MODE ? 3 : i == P_BASE_NOTE ? 128 : 2;
-                addParam(mpc::intParam(s.key, s.name, 0, mx - 1, i == P_BASE_NOTE ? 36 : i == P_PAD_LEN ? 3 : 0));
+                addParam(mpc::intParam(s.key, s.name, 0, mx - 1, i == P_BASE_NOTE ? 36 : i == P_PAD_LEN ? 3 : i == P_MAX_LEN ? MAX_LEN_15 : 0));
                 stepMax_[i] = mx - 1;
                 break;
             }
@@ -1772,18 +1774,21 @@ private:
         if (!scanning_.load() && (!ever || (looking && tick % 20 == 0)))
         {
             const std::vector<std::string> roots = cd::music_roots(dir);
-            if (!ever || roots != scanned)
+            std::string engine, txt;               // library.txt, next to channels.txt: which folders (cd_library.py reads it)
+            { std::lock_guard<std::mutex> lk(e_.lock); engine = engineDir_; txt = e_.channels_path.substr(0, e_.channels_path.rfind('/') + 1) + "library.txt"; }
+            std::vector<std::string> what = roots;  // a change of drives, or of the list, is a new scan
+            struct stat sb;
+            what.push_back(stat(txt.c_str(), &sb) == 0 ? std::to_string((long long)sb.st_mtime) + " " + std::to_string((long long)sb.st_size) : "");
+            if (!ever || what != scanned)
             {
-                std::string engine;
-                { std::lock_guard<std::mutex> lk(e_.lock); engine = engineDir_; }
                 if (!engine.empty())
                 {
                     ever = true;
-                    scanned = roots;
+                    scanned = what;
                     if (scan_.joinable()) scan_.join();
                     scanning_.store(true);
                     { std::lock_guard<std::mutex> lk(e_.lock); e_.lib_scan = 0; }
-                    std::vector<std::string> args{engine + "/bin/python3/bin/python3.11", "-I", mpc::contentPath("engine") + "/bin/cd_library.py", dir + "/library.idx"};
+                    std::vector<std::string> args{engine + "/bin/python3/bin/python3.11", "-I", mpc::contentPath("engine") + "/bin/cd_library.py", "--list", txt, dir + "/library.idx"};
                     args.insert(args.end(), roots.begin(), roots.end());
                     scan_ = std::thread([this, args] {
                         const int rc = cd::run_lines(args, [this](const std::vector<std::string> &f) {

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Crate Digger LIBRARY source: index the music files on the MPC's drives.
 
-    python3.11 -I cd_library.py <index file> <root folder>...
+    python3.11 -I cd_library.py [--list library.txt] <index file> <root folder>...
 
 Walks the roots for music, reads each file's tags (only of files that are new or changed since the last scan) and puts what an iTunes library
 file found on the way ("iTunes Music Library.xml") says over them. Writes the index, one track per line, tab separated:
     path  title  artist  album  year  genre  seconds
-Tracks of drives that are not plugged in stay in the index. Prints, on stdout:
+Tracks of drives that are not plugged in stay in the index.
+
+library.txt is optional, a folder per line: with folders in it, only those are searched (and the folder names skipped otherwise are not); "- folder"
+leaves one out; "#" starts a comment.
+ Prints, on stdout:
     PROGRESS<TAB><files looked at>
     OK<TAB><tracks>
     BUSY              another scan is running
@@ -25,7 +29,8 @@ from urllib.parse import unquote
 
 HEAD = "CrateDigger library 1"
 MUSIC = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".aif", ".aiff", ".ogg", ".opus", ".wma"}
-MIN_SECONDS = 45     # shorter files are samples, not records
+MIN_SECONDS = 45     # shorter files are samples, not records (the longest: MAX LENGTH on FIND, when the library is searched)
+SYSTEM = {"system volume information", "$recycle.bin", "lost+found"}
 SKIP = {"vst2 plugins", "synths", "expansions", "features", "launchers", "system volume information", "$recycle.bin", "cratedigger", "lost+found",
         "temporary files",
         # a producer's folders: sounds and sessions, not records
@@ -324,7 +329,7 @@ def tags(path, size):
     if sec is None and READERS.get(ext) is wav:
         return None
     sec = int(sec or 0)
-    if ("seconds" in t and sec < MIN_SECONDS) or sec > 6 * 3600:
+    if ("seconds" in t and sec < MIN_SECONDS):
         return None
     title, artist = clean(t.get("title", "")), clean(t.get("artist", ""))
     if not title:
@@ -441,8 +446,34 @@ def write_table(path, head, rows):
     os.replace(tmp, path)
 
 
-def scan(index, roots):
+def read_list(path):
+    """library.txt: (folders to search, folders to leave out)."""
+    take, leave = [], []
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                out_ = line.startswith("-")
+                p = line.lstrip("-").strip().strip('"').rstrip("/")
+                if p.startswith("/"):
+                    (leave if out_ else take).append(p)
+    except OSError:
+        pass
+    return take, leave
+
+
+def scan(index, roots, take=(), leave=()):
+    listed = tuple(p + "/" for p in take)
+    left = tuple(p.casefold() + "/" for p in leave)
+    if take:
+        roots = [p for p in take if os.path.isdir(p)]
     under = tuple(r.rstrip("/") + "/" for r in roots)
+
+    def wanted(p):          # a track of a drive that is not here now: still one the list asks for?
+        return not p.startswith(under) and (not listed or p.startswith(listed)) and not (p.casefold() + "/").startswith(left)
+
     cache = {}
     for r in read_table(index + ".cache", HEAD):
         if len(r) == 9:
@@ -452,7 +483,9 @@ def scan(index, roots):
     last = time.monotonic()
     for root in roots:
         for d, dirs, files in os.walk(root):
-            dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x.lower() not in SKIP and "backup" not in x.lower())
+            dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x.lower() not in SYSTEM
+                             and (take or (x.lower() not in SKIP and "backup" not in x.lower()))
+                             and not (os.path.join(d, x).casefold() + "/").startswith(left))
             for name in sorted(files):
                 low = name.lower()
                 if name.startswith("."):          # macOS leaves a "._name" next to each file
@@ -486,7 +519,7 @@ def scan(index, roots):
                 else:
                     found[path] = t
     rows = [(p, *stamps[p], *found[p]) for p in found] + [(p, *stamps[p], "", "", "", "", "", -1) for p in short]
-    rows += [(p, *v) for p, v in cache.items() if not p.startswith(under)]
+    rows += [(p, *v) for p, v in cache.items() if wanted(p)]
     write_table(index + ".cache", HEAD, rows)
     for x in sorted(xmls, key=lambda p: os.stat(p).st_mtime if os.path.exists(p) else 0):   # the newest has the last word
         try:
@@ -494,13 +527,17 @@ def scan(index, roots):
         except (OSError, xml.parsers.expat.ExpatError) as e:
             out("ITUNES", 0, f"{x}: {e}")
     lines = [(p, *t) for p, t in found.items()]
-    lines += [r for r in read_table(index, HEAD) if len(r) == 7 and not r[0].startswith(under)]   # drives that are not here now
+    lines += [r for r in read_table(index, HEAD) if len(r) == 7 and wanted(r[0])]   # drives that are not here now
     write_table(index, HEAD, lines)
     return len(found)
 
 
 def main():
-    if len(sys.argv) < 3:
+    take, leave = [], []
+    if len(sys.argv) > 2 and sys.argv[1] == "--list":
+        take, leave = read_list(sys.argv[2])
+        del sys.argv[1:3]
+    if len(sys.argv) < 2 or (len(sys.argv) < 3 and not take):
         out("ERROR", "usage: cd_library.py <index> <root>...")
         return 2
     index = sys.argv[1]
@@ -516,7 +553,7 @@ def main():
             except OSError:
                 out("BUSY")
                 return 0
-            out("OK", scan(index, [r for r in sys.argv[2:] if os.path.isdir(r)]))
+            out("OK", scan(index, [r for r in sys.argv[2:] if os.path.isdir(r)], take, leave))
     except OSError as e:
         out("ERROR", e)
         return 1

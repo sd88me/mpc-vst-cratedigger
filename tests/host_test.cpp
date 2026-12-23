@@ -74,6 +74,7 @@ int main(void) {
     a->d(a, 8, P_GAIN, 0, name, 0);
     CHECK(!strcmp(name, "Gain"), "name of gain is '%s'", name);
     settle(300);
+    CHECK(text(a, P_MAX_LEN) == "15 MIN" && text(a, P_MIN_LEN) == "ANY", "lengths start at '%s' and '%s'", text(a, P_MIN_LEN).c_str(), text(a, P_MAX_LEN).c_str());
     CHECK(text(a, P_STATUS) == "ENGINE MISSING", "status without an engine: '%s'", text(a, P_STATUS).c_str());
     CHECK(text(a, P_GENRE) == up(CRATEDIG_GENRES[0]) || text(a, P_GENRE) == "ANY", "genre text '%s'", text(a, P_GENRE).c_str());
 

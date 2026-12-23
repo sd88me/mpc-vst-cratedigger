@@ -587,7 +587,7 @@ def build_find():
     p.key("source_library", "LIBRARY", "cream", 165, 486, 160, 52, size=15, toggle=True, lamp="red")
     p.key("source_crate", "MY CRATE", "cream", 165, 554, 160, 52, size=15, toggle=True, lamp="red")
     M.brushed(c, (304, TOP, 1090, BOT))
-    M.bracket(c, 320, 712, TOP + 16, "YOUTUBE")
+    M.bracket(c, 320, 712, TOP + 16, "YOUTUBE   (LENGTHS: LIBRARY TOO)")
     c.line([(724, TOP + 10), (724, BOT - 10)], (96, 94, 86), 1)
     M.bracket(c, 736, 1074, TOP + 16, "YOUTUBE CHANNEL")
     p.key("source_youtube", "YOUTUBE", "cream", 400, 424, 150, 64, size=15, toggle=True, lamp="red")

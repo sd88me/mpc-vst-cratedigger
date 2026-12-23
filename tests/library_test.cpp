@@ -63,6 +63,9 @@ int main()
     q = cd::LibraryQuery(); q.min_len = 200;
     lib.search(q, 1, n);
     CHECK(n == 20, "length: %zu", n);
+    q.min_len = 0; q.max_len = 109;
+    lib.search(q, 1, n);
+    CHECK(n == 10, "the longest: %zu", n);
     q = cd::LibraryQuery(); q.genre = "Classical";
     CHECK(lib.search(q, 1, n).empty() && n == 0, "nothing matches");
     if (fails) { std::printf("%d failures\n", fails); return 1; }

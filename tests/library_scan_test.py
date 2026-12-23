@@ -99,8 +99,8 @@ def put(root, rel, data):
     return p
 
 
-def scan(index, *roots):
-    r = subprocess.run([sys.executable, "-I", SCAN, index, *roots], capture_output=True, text=True)
+def scan(index, *roots, txt=None):
+    r = subprocess.run([sys.executable, "-I", SCAN, *(["--list", txt] if txt else []), index, *roots], capture_output=True, text=True)
     check(r.returncode == 0 and not r.stderr, f"scan failed: {r.stdout} {r.stderr}")
     rows = {}
     with open(index, encoding="utf-8") as f:
@@ -164,6 +164,16 @@ try:
     check(s in rows and rows[s][3] == "1969" and n in rows, "an unplugged drive's tracks")
     rows, log = scan(idx, usb, sd)
     check(len([1 for r in rows if r == s]) == 1 and len(rows) == 10, f"plugged in again: {len(rows)}")
+    # library.txt: a folder that is skipped otherwise, one left out, a drive that is not here; then without it, all as before
+    txt = put(top, "library.txt", f"\ufeff# my music\n{usb}/PRODUCTION/\n{usb}/Music\n- {usb}/music/X\n\nnot a path\n{top}/GONE\n")
+    rows, log = scan(idx, usb, sd, txt=txt)
+    loop = os.path.join(usb, "PRODUCTION/Samples/pack/long loop.wav")
+    check(sorted(rows) == sorted([a, b, c, loop]), f"library.txt: {sorted(rows)}")
+    put(top, "library.txt", f"- {usb}/Music/x\n")
+    rows, log = scan(idx, usb, sd, txt=txt)
+    check(d not in rows and a in rows and s in rows and loop not in rows, "library.txt with only a folder left out")
+    rows, log = scan(idx, usb, sd, txt=os.path.join(top, "no such.txt"))
+    check(len(rows) == 10 and d in rows, f"no library.txt: {len(rows)}")
     r = subprocess.run([sys.executable, "-I", SCAN, idx, os.path.join(top, "nowhere")], capture_output=True, text=True)
     check(r.returncode == 0 and "OK\t0" in r.stdout and len(open(idx).readlines()) == 11, "no drives at all keeps the index")
 finally:
