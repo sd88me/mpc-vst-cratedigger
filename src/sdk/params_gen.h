@@ -575,6 +575,13 @@ enum {
     P_WP_50,
     P_WP_51,
     P_CHOKE,
+    P_STAR,
+    P_SOURCE_CRATE,
+    P_PRESET,
+    P_PRESET_PREV,
+    P_PRESET_NEXT,
+    P_PRESET_SAVE,
+    P_PRESET_DEL,
     NPARAMS
 };
 static const param_t PARAMS[NPARAMS] = {
@@ -1150,4 +1157,11 @@ static const param_t PARAMS[NPARAMS] = {
     {"wp_50", "Wave Tap 50", T_TRIGGER, 0.0f, 1.0f, 0.0f},
     {"wp_51", "Wave Tap 51", T_TRIGGER, 0.0f, 1.0f, 0.0f},
     {"choke", "Choke", T_TOGGLE, 0.0f, 1.0f, 0.0f},
+    {"star", "In My Crate", T_TOGGLE, 0.0f, 1.0f, 0.0f},
+    {"source_crate", "Source: My Crate", T_TRIGGER, 0.0f, 1.0f, 0.0f},
+    {"preset", "Dig Preset", T_STEPPER, 0.0f, 1.0f, 0.0f},
+    {"preset_prev", "Dig Preset Prev", T_TRIGGER, 0.0f, 1.0f, 0.0f},
+    {"preset_next", "Dig Preset Next", T_TRIGGER, 0.0f, 1.0f, 0.0f},
+    {"preset_save", "Save Dig Preset", T_TRIGGER, 0.0f, 1.0f, 0.0f},
+    {"preset_del", "Delete Dig Preset", T_TRIGGER, 0.0f, 1.0f, 0.0f},
 };

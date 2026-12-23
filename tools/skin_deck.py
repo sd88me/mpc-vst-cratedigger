@@ -462,6 +462,7 @@ class Deck:
         D.divider_tab(im, 664, 784, 12, "PAGE", "l", seed=71)
         D.divider_tab(im, 880, 1016, 16, "", seed=72)
         D.divider_tab(im, 1112, 1232, 12, "PAGE", "r", seed=73)
+        D.divider_tab(im, 1030, 1098, 16, "", seed=75)      # the star: behind the sleeves like the others
         D.sleeves(im)
         D.crate_front(im)
         self.deck_parts(p)
@@ -469,6 +470,7 @@ class Deck:
         self.brand_stamp(im, 1122, 490, h=17)     # over the amp's POWER lamp
         self.tap(p, "page_prev", (664, 12, 784, 62))
         self.tap(p, "page_next", (1112, 12, 1232, 62))
+        self.star(p, (1034, 18, 1094, 60), (222, 122, 22), (96, 74, 46), "paper")
         p.lcd_text("page", 884, 33, 128, size=14, h=24, just=CEN, handle="Text", colour=INK)
         for i in range(8):
             rk, w, h = self.row_def(light=D.SLEEVES[i][3] == D.CREAM)
@@ -492,10 +494,17 @@ class Deck:
             # two lines tall: the MPC wraps a value that is too wide for one (FOLK, WORLD, & COUNTRY) instead of cutting it short
             p.lcd_text(key, cx - 56, 98, 112, size=19, h=72, just=CEN, handle="Text", colour=AMBER)
             self.fader(p, key, cx, D.FADER_Y0, D.FADER_Y1)   # up the list: the fader's top is the list's end
-            self.black_arrow(p, key + "_next", (cx - 50, 162, cx + 50, 216), "u")
-            self.black_arrow(p, key + "_prev", (cx - 50, 476, cx + 50, 530), "d")
+            self.black_arrow(p, key + "_next", (cx - 50, 160, cx + 50, 208), "u")
+            self.black_arrow(p, key + "_prev", (cx - 50, 442, cx + 50, 490), "d")
         self.deck_parts(p)
         self.crate_parts(p, "search")
+        # the dig presets: pick, save, delete (a second tap confirms)
+        self.black_arrow(p, "preset_prev", (660, 514, 716, 558), "l")
+        self.black_arrow(p, "preset_next", (1010, 514, 1066, 558), "r")
+        x0, y0, x1, y1 = D.PRESET_VFD
+        p.lcd_text("preset", x0 + 8, (y0 + y1) / 2, x1 - x0 - 16, size=17, h=26, just=CEN, handle="Text", colour=AMBER)
+        self.key(p, "preset_save", (1074, 514, 1156, 558), self.dkey("silver", "SAVE", 13), name="preset_save")
+        self.key(p, "preset_del", (1162, 514, 1244, 558), self.dkey("silver", "DELETE", 13), name="preset_del")
         D.LIVE = True
         return p, im
 
@@ -531,6 +540,17 @@ class Deck:
         d.line(D.B((xr, cy - h * 0.5, xr, cy + h * 0.5)), fill=(54, 46, 36, 220), width=D.s(1.2))
         put(mark, xr - 7 - h * 0.5, cy, h)
 
+    def star(self, p, box, lit, dim, name):
+        """The star: the record is in the crate (filled) or not (an outline). The whole box takes the touch."""
+        def draw(im, b, on):
+            d = ImageDraw.Draw(im, "RGBA")
+            d.rectangle(D.B(b), fill=(0, 0, 0, 4))
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            pts = [((cx + r * math.cos(a)) * D.S, (cy + 1 + r * math.sin(a)) * D.S) for a, r in ((-math.pi / 2 + i * math.pi / 5, 14 if i % 2 == 0 else 6) for i in range(10))]
+            if on: d.polygon(pts, fill=tuple(lit) + (255,))
+            d.line(pts + pts[:2], fill=(tuple(lit) if on else tuple(dim)) + (255,), width=D.s(1.6), joint="curve")
+        self.key(p, "star", box, draw, pad=0, toggle=True, name="star_" + name)
+
     def dkey(self, style, label, size=11, toggle=False, alt=None):
         def draw(im, b, on):
             lab = alt[1 if on else 0] if alt else label
@@ -551,8 +571,9 @@ class Deck:
         D.vfd_panel(im, (656, 25, 1248, 161), screws=False)
         for txt, y in (("NOW", 41), ("EDIT", 62)):
             D.text(im, (668, y), txt, 8, D.AMBER_DIM, anchor="lm", spacing=1)
-        p.lcd_text("now_playing", 704, 41, 530, size=16, h=22, colour=AMBER)
-        p.lcd_text("sel_info", 704, 62, 530, size=16, h=22, colour=AMBER)
+        p.lcd_text("now_playing", 704, 41, 474, size=16, h=22, colour=AMBER)
+        p.lcd_text("sel_info", 704, 62, 474, size=16, h=22, colour=AMBER)
+        self.star(p, (1188, 29, 1244, 75), D.AMBER, D.AMBER_DIM, "vfd")
         p.WAVE = (692, 77, 5, 78, 104)
         p.wave(ink=[(122, 72, 26), (236, 150, 52), (255, 228, 160)], strip=20, tag="_dk")
         for cx, (param, lab) in zip([716 + i * 118 for i in range(5)], [("nudge_bar_back", "<< BAR"), ("nudge_beat_back", "< BEAT"), ("set_here", "SET HERE"), ("nudge_beat_fwd", "BEAT >"), ("nudge_bar_fwd", "BAR >")]):
@@ -621,7 +642,7 @@ class Deck:
             lit = Image.new("RGBA", (x1 - x0 + 8, D.FIND_VFD[3] - D.FIND_VFD[1] - 12), (0, 0, 0, 0))
             ImageDraw.Draw(lit).rounded_rectangle((0, 0, lit.width - 1, lit.height - 1), 3, fill=(255, 150, 40, 34), outline=(255, 176, 66, 110))
             p.kids.append(T.entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.save(lit, "srclit_%d.png" % i)},
-                                  "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/%d/3/%s" % (src, T.P("source"))]))
+                                  "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/%d/4/%s" % (src, T.P("source"))]))
         for j, key in enumerate(("genre", "style", "decade", "country")):
             p.lcd_text(key, 736, 130 + j * 22, 106, size=15, h=22, handle="Text", colour=AMBER)
         p.lcd_text("music", 878, 132, 152, size=19, h=28, just=CEN, handle="Text", colour=AMBER)
@@ -654,7 +675,7 @@ class Deck:
     def source_key(im, b, name, on):
         """An amp's input selector key: silver, its name, an amber lamp lit when it is the source."""
         D.key(im, b, "silver", None, lamp=on)
-        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), name, 15, (36, 36, 34), spacing=1.2)
+        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), name, 14, (36, 36, 34), spacing=1.0)
 
     @staticmethod
     def black_text_key(im, b, label, pressed):

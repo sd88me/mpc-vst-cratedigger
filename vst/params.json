@@ -3237,6 +3237,41 @@
    "key": "choke",
    "name": "Choke",
    "type": "toggle"
+  },
+  {
+   "key": "star",
+   "name": "In My Crate",
+   "type": "toggle"
+  },
+  {
+   "key": "source_crate",
+   "name": "Source: My Crate",
+   "type": "trigger"
+  },
+  {
+   "key": "preset",
+   "name": "Dig Preset",
+   "type": "stepper"
+  },
+  {
+   "key": "preset_prev",
+   "name": "Dig Preset Prev",
+   "type": "trigger"
+  },
+  {
+   "key": "preset_next",
+   "name": "Dig Preset Next",
+   "type": "trigger"
+  },
+  {
+   "key": "preset_save",
+   "name": "Save Dig Preset",
+   "type": "trigger"
+  },
+  {
+   "key": "preset_del",
+   "name": "Delete Dig Preset",
+   "type": "trigger"
   }
  ]
 }

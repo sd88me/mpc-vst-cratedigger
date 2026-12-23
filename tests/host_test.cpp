@@ -50,8 +50,8 @@ static int maxOf(int i, int maxStyle, int maxCountry) {
     case P_DECADE: return N_CRATEDIG_DECADES - 1;
     case P_REGION: return N_CRATEDIG_REGIONS - 1;
     case P_COUNTRY: return maxCountry - 1;
-    case P_PAGE: return 2;
-    case P_SOURCE: return 2;
+    case P_PAGE: return 24;
+    case P_SOURCE: return 3;
     case P_CHANNEL: return 15;
     case P_MIN_LEN: return 5;
     case P_MAX_LEN: return 7;
@@ -69,7 +69,7 @@ int main(void) {
     for (int r = 0; r < N_CRATEDIG_REGIONS; r++) g_maxCountry = std::max(g_maxCountry, N_COUNTRIES_BY_REGION[r]);
     AEffect *a = VSTPluginMain(host), *b = VSTPluginMain(host);
     CHECK(a && b && a != b, "two instances");
-    CHECK(a->npar == NPARAMS && NPARAMS == 572, "param count %d", a->npar);
+    CHECK(a->npar == NPARAMS && NPARAMS == 579, "param count %d", a->npar);
     char name[64];
     a->d(a, 8, P_GAIN, 0, name, 0);
     CHECK(!strcmp(name, "Gain"), "name of gain is '%s'", name);
@@ -233,6 +233,59 @@ int main(void) {
         const std::string again((const char *)c2, (size_t)l2);
         CHECK(again.find(rc) != std::string::npos, "the pads' recipe did not survive a load and save");
         CHECK(text(b, P_QUERY) == "Q", "typed text after a recipe '%s'", text(b, P_QUERY).c_str());
+    }
+
+    /* MY CRATE: star the loaded record, see it in another instance's rows, filter it, take it out; the presets */
+    {
+        AEffect *s1 = VSTPluginMain(host), *s2 = VSTPluginMain(host);
+        settle(300);
+        CHECK(s1->getP(s1, P_STAR) < 0.5f, "a star with no record");
+        s1->setP(s1, P_STAR, 1.0f); settle(300);
+        CHECK(s1->getP(s1, P_STAR) < 0.5f, "a star on nothing stayed lit");
+        const std::string rc = "1\nhttps://www.youtube.com/watch?v=x\nAmen - Someone\nnote\n1000 16 0 0\n2000 16 0 0\n3000 8 0 1\n4000 16 0 2\n5000 16 0 0\n6000 16 0 0\n7000 8 0 3\n8000 4 2 4\n";
+        std::string w = saved;
+        const size_t at = w.find("pm=");
+        w.insert(w.find(";q=", at), ";rc=" + std::to_string(rc.size()) + ":" + rc);
+        const uint32_t n = (uint32_t)(w.size() - at);
+        for (int i = 0; i < 4; ++i) w[at - 4 + (size_t)i] = (char)(n >> (8 * i));
+        s1->d(s1, 24, 0, (intptr_t)w.size(), (void *)w.data(), 0); settle(300);
+        s1->setP(s1, P_STAR, 1.0f); settle(400);
+        CHECK(s1->getP(s1, P_STAR) > 0.5f && text(s1, P_STAR) == "ON", "the star did not light");
+        settle(1300);   /* the other instance looks about once a second */
+        s2->setP(s2, P_SOURCE_CRATE, 1.0f); settle();
+        CHECK(text(s2, P_SOURCE) == "MY CRATE" && s2->getP(s2, P_SOURCE_CRATE) > 0.5f && s2->getP(s2, P_SOURCE_DISCOGS) < 0.5f, "source '%s'", text(s2, P_SOURCE).c_str());
+        CHECK(text(s2, P_RESULT_1) == "01  Amen - Someone", "the crate's first row '%s'", text(s2, P_RESULT_1).c_str());
+        CHECK(text(s2, P_SEARCH_STATUS) == "MY CRATE - 1 RECORD", "the crate's status '%s'", text(s2, P_SEARCH_STATUS).c_str());
+        s2->setP(s2, P_K_Z, 1.0f); settle(250); s2->setP(s2, P_K_Z, 0.0f);
+        s2->setP(s2, P_FIND_SEARCH, 1.0f); settle();
+        CHECK(text(s2, P_RESULT_1).empty() && text(s2, P_SEARCH_STATUS) == "MY CRATE - 0 WITH Z", "filtered: '%s' '%s'", text(s2, P_RESULT_1).c_str(), text(s2, P_SEARCH_STATUS).c_str());
+        s2->setP(s2, P_SOURCE_YOUTUBE, 1.0f); settle();
+        CHECK(text(s2, P_SEARCH_STATUS).find("CRATE") == std::string::npos, "still the crate: '%s'", text(s2, P_SEARCH_STATUS).c_str());
+
+        const std::string g = text(s2, P_GENRE);
+        s2->setP(s2, P_CHOKE, 0.0f); s2->setP(s2, P_DECADE, 1.0f); settle();
+        const std::string dec = text(s2, P_DECADE);
+        CHECK(text(s2, P_PRESET) == "SAVE A SETUP HERE", "no presets: '%s'", text(s2, P_PRESET).c_str());
+        s2->setP(s2, P_PRESET_SAVE, 1.0f); settle(400);
+        const std::string name = text(s2, P_PRESET);
+        CHECK(name == "YOUTUBE Z", "preset name '%s'", name.c_str());
+        s2->setP(s2, P_CHOKE, 1.0f); s2->setP(s2, P_DECADE, 0.0f); s2->setP(s2, P_SOURCE_DISCOGS, 1.0f); settle();
+        CHECK(text(s2, P_PRESET) == name + " *", "a changed preset '%s'", text(s2, P_PRESET).c_str());
+        s2->setP(s2, P_PRESET_SAVE, 0.0f); s2->setP(s2, P_PRESET_SAVE, 1.0f); settle(400);
+        CHECK(text(s2, P_PRESET) != name, "a second preset '%s'", text(s2, P_PRESET).c_str());
+        s2->setP(s2, P_PRESET_PREV, 1.0f); settle();
+        CHECK(text(s2, P_PRESET) == name && text(s2, P_DECADE) == dec && text(s2, P_SOURCE) == "YOUTUBE" && s2->getP(s2, P_CHOKE) < 0.5f && text(s2, P_GENRE) == g,
+              "after loading: '%s' %s %s", text(s2, P_PRESET).c_str(), text(s2, P_DECADE).c_str(), text(s2, P_SOURCE).c_str());
+        settle(1300);
+        CHECK(text(s1, P_PRESET) == "NO PRESET", "the other instance: '%s'", text(s1, P_PRESET).c_str());
+        s2->setP(s2, P_PRESET_DEL, 1.0f); settle();
+        CHECK(text(s2, P_PRESET) == "TAP DELETE AGAIN", "one tap on delete: '%s'", text(s2, P_PRESET).c_str());
+        s2->setP(s2, P_PRESET_DEL, 0.0f); s2->setP(s2, P_PRESET_DEL, 1.0f); settle(400);
+        CHECK(text(s2, P_PRESET) == "NO PRESET" && text(s2, P_DECADE) == dec, "after delete: '%s'", text(s2, P_PRESET).c_str());
+
+        s1->setP(s1, P_STAR, 0.0f); settle(400);
+        CHECK(s1->getP(s1, P_STAR) < 0.5f, "the star did not go out");
+        s1->d(s1, 1, 0, 0, nullptr, 0); s2->d(s2, 1, 0, 0, nullptr, 0);
     }
 
     /* CHOKE is saved with the project */

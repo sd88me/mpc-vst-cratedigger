@@ -262,7 +262,7 @@ def svg(path, cx, cy, size_px, m, stroke=None):
     return new
 
 
-KEYS = [("red", 96, 44, None), ("cream", 96, 44, "amber"), ("dark", 96, 44, None), ("cream", 96, 44, None), ("cream", 240, 44, None), ("cream", 240, 44, "amber"),
+KEYS = [("cream", 72, 62, "amber"), ("cream", 56, 44, None), ("red", 96, 44, None), ("cream", 96, 44, "amber"), ("dark", 96, 44, None), ("cream", 96, 44, None), ("cream", 240, 44, None), ("cream", 240, 44, "amber"),
            # (colour, w, h, lamp): every key of every page and the look switch (make_tui.py looks the sprites up by this)
     # SAMPLE
     ("cream", 112, 48, None), ("cream", 112, 48, "amber"), ("red", 112, 48, None), ("dark", 112, 44, None), ("cream", 112, 44, None),
@@ -386,7 +386,7 @@ def build_play(with_parts=True):
     for i, (lab, cap, lamp) in enumerate([("<<", "BACK 15 S", None), ("> ||", "PLAY / PAUSE", None), ("[]", "STOP", None), (">>", "FORWARD 15 S", None), ("SYNC", "WAIT FOR MPC PLAY", "amber")]):
         cx = 120 + i * 140
         items.append((cx, 540, 110, 62, "cream", lab, lamp)); T(cap, cx, 584, 9, m=M_LEGEND)
-    items += [(880, 540, 108, 62, "cream", "< PAGE", None), (1000, 540, 108, 62, "cream", "PAGE >", None), (1130, 540, 108, 62, "red", "SEARCH", None)]
+    items += [(862, 540, 108, 62, "cream", "< PAGE", None), (976, 540, 108, 62, "cream", "PAGE >", None), (1072, 540, 72, 62, "cream", "*", "amber"), (1175, 540, 108, 62, "red", "SEARCH", None)]; T("KEEP IN MY CRATE", 1072, 584, 8, m=M_LEGEND)
     seats(items, with_parts)
     for cx in (260, 400):   # the play / stop lamps
         rbox(34, 12, 0.02, cx, 505, -0.02, M_KEY["dark"], bev=0.03); rbox(28, 8, 0.002, cx, 505, 0.0, M_WELL)
@@ -406,7 +406,8 @@ def build_filters(with_parts=True):
     if with_parts:
         for i, t in enumerate(["ELECTRONIC", "ACID HOUSE", "1990s", "EUROPE", "GERMANY"]): T(t, 142 + i * 188, 268, 26, m=M_LEGEND, z=ZS)
     label_box(40, 414, 1240, 614, "DISCOGS FILTERS")
-    items = [(1110, 520, 190, 62, "red", "SEARCH", None)]; T("SEARCH DISCOGS", 1110, 566, 9, m=M_LEGEND)
+    items = [(1110, 494, 190, 62, "red", "SEARCH", None)] + [(cx, 583, 56, 44, "cream", lab, None) for cx, lab in ((1020, "<"), (1080, ">"), (1140, "SAVE"), (1200, "DEL"))]
+    T("DIG PRESETS", 1110, 548, 9, m=M_LEGEND); T("PRESET", 1105, 208, 15, m=M_LEGEND, z=ZS); line(988, 192, 988, 342, 1.0, m=M_LEGEND, z=ZS)
     for i, cap in enumerate(caps):
         cx = 142 + i * 188
         if i: line(cx - 94, 438, cx - 94, 604, 1.0, m=M_LEGEND)
@@ -427,8 +428,8 @@ def build_find(with_parts=True):
     for x in (316, 730): line(x, 186, x, 292, 1.0, m=M_LEGEND, z=ZS)
     line(66, 298.5, 1214, 298.5, 1.8, m=M_LEGEND, z=ZS)
     label_box(40, 358, 290, 616, "DISCOGS"); label_box(304, 358, 716, 616, "YOUTUBE"); label_box(732, 358, 1090, 616, "YOUTUBE CHANNEL"); label_box(1104, 358, 1240, 616, "SEARCH")
-    T("USES THE FILTERS TAB", 165, 484, 8, m=M_LEGEND)
-    items = [(165, 424, 160, 64, "cream", "DISCOGS", "red"), (400, 424, 150, 64, "cream", "YOUTUBE", "red"), (616, 424, 150, 64, "cream", "MUSIC ONLY", "red"),
+    T("USES THE FILTERS TAB", 165, 484, 8, m=M_LEGEND); T("YOUR STARRED RECORDS", 165, 600, 8, m=M_LEGEND)
+    items = [(165, 424, 160, 64, "cream", "DISCOGS", "red"), (165, 548, 160, 64, "cream", "MY CRATE", "red"), (400, 424, 150, 64, "cream", "YOUTUBE", "red"), (616, 424, 150, 64, "cream", "MUSIC ONLY", "red"),
              (905, 424, 170, 64, "cream", "CHANNEL", "red"), (1172, 440, 112, 84, "dark", "KEYBOARD", None), (1172, 556, 112, 84, "red", "SEARCH", None)]
     for cx, name in ((400, "MIN LENGTH"), (616, "MAX LENGTH"), (905, "CHANNEL  (CHANNELS.TXT)")):
         T(name, cx, 466, 10, m=M_LEGEND); knob_static(cx, 516, 28)

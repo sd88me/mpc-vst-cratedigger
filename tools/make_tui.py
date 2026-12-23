@@ -5,7 +5,7 @@ sections, cream / dark grey / pale blue keys with indicator lamps, grey knobs, a
 The art is drawn with tools/mockup_skin.py's primitives; the live parts (LCD text, keys, knobs, results, keyboard) are TUI components bound to
 the frozen parameter indices of vst/params.lock. The component shapes are the ones the 1.x skin proved on both devices.
     python3 tools/make_tui.py        # -> skins/   (build-sdk.sh copies it to Plugin Skins/)"""
-import json, os, shutil, sys
+import math, json, os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from PIL import Image, ImageDraw, ImageFilter
@@ -479,9 +479,10 @@ def build_play():
     add_lamp(p, "play_state", "lamp_stop", {"dark": RED, 0: RED}, 400, 497)
     M.brushed(c, (796, 456, 1240, 614))
     M.bracket(c, 816, 1220, 474, "RESULTS  /  SEARCH")
-    p.key("page_prev", "◄ PAGE", "cream", 880, 540, 108, 62, size=14)
-    p.key("page_next", "PAGE ►", "cream", 1000, 540, 108, 62, size=14)
-    p.key("search", "SEARCH", "red", 1130, 540, 108, 62, size=14)
+    p.key("page_prev", "◄ PAGE", "cream", 862, 540, 108, 62, size=14)
+    p.key("page_next", "PAGE ►", "cream", 976, 540, 108, 62, size=14)
+    p.key("star", "★", "cream", 1072, 540, 72, 62, size=24, toggle=True, lamp="amber")      # keep the record in the crate
+    p.key("search", "SEARCH", "red", 1175, 540, 108, 62, size=14)
     add_master(p)
     skin_key(p)
     # the Q-Links are the tab's, so both looks share them: first the deck's pitch and gain, the results page and the tonearm (turn it to
@@ -522,8 +523,12 @@ def build_filters():
         add_knob(p, key, cx, 512, 34)
         arrow(p, key + "_prev", "◄", cx - 44, 583, w=72, h=44, size=20)
         arrow(p, key + "_next", "►", cx + 44, 583, w=72, h=44, size=20)
-    p.key("search", "SEARCH", "red", 1110, 520, 190, 62, size=16)
-    c.t((1110, 566), "SEARCH DISCOGS", 9, INK)
+    p.key("search", "SEARCH", "red", 1110, 494, 190, 62, size=16)
+    c.t((1110, 548), "DIG PRESETS", 9, INK)
+    M.lt(c, (1105, 208), "PRESET", 15, anchor="mm")
+    p.lcd_text("preset", 1002, 268, 206, size=20, h=64, just=CEN, handle="Text")
+    for cx, param, lab, size in ((1020, "preset_prev", "◄", 18), (1080, "preset_next", "►", 18), (1140, "preset_save", "SAVE", 11), (1200, "preset_del", "DEL", 11)):
+        p.key(param, lab, "cream", cx, 583, 56, 44, size=size)
     add_master(p)
     skin_key(p)
     p.qgroup((40, 420, 830, 610), ["genre", "style", "decade", "region"])
@@ -555,7 +560,7 @@ def build_find():
         lit = Image.new("RGBA", (x1 - x0, 26), (0, 0, 0, 0))
         ImageDraw.Draw(lit).rounded_rectangle((0, 0, x1 - x0 - 1, 25), 3, fill=(20, 70, 30, 120))
         p.kids.append(entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": save(lit, "srclit_%d.png" % i)},
-                            "%d 184 %d 26" % (x0, x1 - x0), ind=["IndexedEnabling/%d/3/%s" % (src, P("source"))]))
+                            "%d 184 %d 26" % (x0, x1 - x0), ind=["IndexedEnabling/%d/4/%s" % (src, P("source"))]))
     for j, (key, cap) in enumerate([("genre", "GENRE"), ("style", "STYLE"), ("decade", "DECADE"), ("country", "COUNTRY")]):
         M.lt(c, (72, 224 + j * 20), cap, 11, dim=True)
         p.lcd_text(key, 146, 224 + j * 20, 140, size=15, h=22, handle="Text")
@@ -579,6 +584,8 @@ def build_find():
     M.bracket(c, 56, 274, TOP + 16, "DISCOGS")
     p.key("source_discogs", "DISCOGS", "cream", 165, 424, 160, 64, size=15, toggle=True, lamp="red")
     c.t((165, 484), "USES THE FILTERS TAB", 8, M.INK)
+    p.key("source_crate", "MY CRATE", "cream", 165, 548, 160, 64, size=15, toggle=True, lamp="red")
+    c.t((165, 600), "YOUR STARRED RECORDS", 8, M.INK)
     M.brushed(c, (304, TOP, 1090, BOT))
     M.bracket(c, 320, 712, TOP + 16, "YOUTUBE")
     c.line([(724, TOP + 10), (724, BOT - 10)], (96, 94, 86), 1)
@@ -623,10 +630,20 @@ def build_sample_blender():
     settings on the right, the dig's progress and the selected pad's details on the LCD. Positions are the ones tools/blender/cd_panel.py draws."""
     c = BgImage(Image.open(os.path.join(BLDIR, "sample_bg.png")).convert("RGB"))
     p = Page("SAMPLE", 3)
-    p.lcd_text("now_playing", 132, 112, 540, size=22, h=32)
-    p.lcd_text("sample_status", 132, 152, 540, size=26, h=38)
+    p.lcd_text("now_playing", 132, 112, 480, size=22, h=32)
+    p.lcd_text("sample_status", 132, 152, 480, size=26, h=38)
     p.lcd_text("sel_info", 132, 204, 540, size=24, h=34)
     p.wave()
+    imgs = []                                          # the star on the LCD: in the crate (filled) or not (an outline)
+    for on in (True, False):
+        st = Image.new("RGBA", (56 * 4, 56 * 4), (0, 0, 0, 4))
+        dd = ImageDraw.Draw(st)
+        pts = [(112 + r * math.cos(a), 116 + r * math.sin(a)) for a, r in ((-math.pi / 2 + i * math.pi / 5, 72 if i % 2 == 0 else 31) for i in range(10))]
+        if on: dd.polygon(pts, fill=(10, 36, 16, 255))
+        dd.line(pts + pts[:2], fill=(10, 36, 16, 255 if on else 150), width=9, joint="curve")
+        imgs.append(save(st.resize((56, 56), Image.LANCZOS), "lcd_star_%s.png" % ("on" if on else "off")))
+    trig_def("cd_lcd_star", imgs[0], imgs[1], 56, 56)
+    p.kids.append(entry("star", "cd_lcd_star", {"version": 1, "handleName": "Data"}, "622 100 56 56", remap=P("star"), focus="Yes"))
     for i in range(8):
         cx, cy = 120 + (i % 4) * 160, 349 + (i // 4) * 160
         p.pad("pad_%d" % (i + 1), str(i + 1), "blue" if i < 6 else ("red" if i == 6 else "dark"), cx, cy, sel_index=i)
@@ -772,7 +789,7 @@ def overlay_defs():
 SAMPLE = {"now_playing": "OPEN SESAME - TREVOR NOVA", "status": "STREAMING", "time": "0:42", "search_status": "DONE - 12 RESULTS IN 3.1S", "query": "AMEN BREAK_",
           "genre": "ELECTRONIC", "style": "ACID HOUSE", "decade": "1990s", "region": "EUROPE", "country": "GERMANY", "source": "YOUTUBE", "channel": "NONE - SEE CHANNELS.TXT",
           "min_len": "ANY", "max_len": "ANY", "music": "OFF", "sample_status": "94.0 BPM  Am  READY", "sel_info": "PAD 3  1:02.0 - 1:12.2  94.0 BPM  Am",
-          "pad_len": "4 BARS", "quantize": "BAR", "pad_mode": "ONE SHOT", "base_note": "C1",
+          "pad_len": "4 BARS", "quantize": "BAR", "pad_mode": "ONE SHOT", "base_note": "C1", "preset": "ACID HOUSE 1990S GERMANY",
           **{"pad_info_%d" % i: t for i, t in enumerate(["LOOP 4 BARS Am", "FULL MIX 4 BARS Am", "MELODIC 4 BARS Am", "LOOP 4 BARS C",
                                                         "LOOP 4 BARS Am", "LOOP 4 BARS F", "BREAK 2 BARS", "WILD SLOW 1 BAR E"], 1)}}
 ROWS = ["01  OPEN SESAME - TREVOR NOVA  1996  4:12", "02  AMEN BREAK - THE WINSTONS  1969  2:05", "03  ACID TRACKS - PHUTURE  1987  6:55", "04  DEEP SPACE - NOVA  1994  5:40",
@@ -809,7 +826,7 @@ def preview(pages, tabs):
                     sx, sy, sw, sh = [float(v) for v in sub["bounds"]["bounds"].split()]
                     if sd["type"] == "Button":
                         img = sd["data"]["offImage"]
-                        if "key_" in img or "arrow" in img or "kb_" in img or "row_" in img or "pad_" in img:
+                        if "key_" in img or "arrow" in img or "kb_" in img or "row_" in img or "pad_" in img or "star_" in img:
                             im.alpha_composite(Image.open(os.path.join(OUT, img)).convert("RGBA"), (int(x + sx), int(y + sy)))
                         elif "kb_plate" in img:
                             im.alpha_composite(Image.open(os.path.join(OUT, img)).convert("RGBA"), (int(x), int(y)))

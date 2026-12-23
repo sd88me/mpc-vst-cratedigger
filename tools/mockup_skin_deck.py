@@ -1040,10 +1040,14 @@ def filters_console(im):
             d.line(B((cx - 58, FILTER_VFD[1] + 12, cx - 58, FILTER_VFD[3] - 12)), fill=AMBER_LOW + (110,), width=s(1))
         glow_text(im, (cx, 45), "%s  %s" % (num, name), 10, AMBER_DIM, blur=2, strength=1)
         fader_slot(im, cx, FADER_Y0, FADER_Y1)
-    engraved(im, (952, 549), "STYLE FOLLOWS GENRE    \u00b7    COUNTRY FOLLOWS REGION", 9)
+    for xa, xb in ((660, 888), (1016, 1244)):                                       # the dig presets' row
+        d.line(B((xa, 503, xb, 503)), fill=(70, 60, 48, 170), width=s(1))
+    engraved(im, (952, 503), "DIG PRESETS", 9)
+    vfd_panel(im, PRESET_VFD, screws=False)
 
 
-FADER_Y0, FADER_Y1 = 228, 464      # the filter faders' slots (the cap's centre runs FADER_Y0 + 10 .. FADER_Y1 - 10)
+PRESET_VFD = (722, 515, 1004, 557)
+FADER_Y0, FADER_Y1 = 218, 432      # the filter faders' slots (the cap's centre runs FADER_Y0 + 10 .. FADER_Y1 - 10)
 
 
 def fader_slot(im, cx, y0, y1, ticks=11):
@@ -1057,8 +1061,8 @@ def fader_slot(im, cx, y0, y1, ticks=11):
         d.line(B((cx - 24, y, cx - 15 if i % 5 else cx - 12, y)), fill=(54, 46, 36), width=s(1))
 
 
-FIND_SRC = [("DISCOGS", "source_discogs", (660, 27, 842, 79)), ("YOUTUBE", "source_youtube", (854, 27, 1052, 79)),
-            ("CHANNEL", "source_channel", (1064, 27, 1248, 79))]
+FIND_SRC = [("DISCOGS", "source_discogs", (660, 27, 802, 79)), ("YOUTUBE", "source_youtube", (808, 27, 950, 79)),
+            ("CHANNEL", "source_channel", (956, 27, 1098, 79)), ("MY CRATE", "source_crate", (1104, 27, 1246, 79))]
 FIND_VFD = (656, 90, 1248, 216)
 FIND_COLS = [(664, 844), (856, 1052), (1064, 1240)]
 FIND_YT, FIND_CH = (656, 226, 1050, 420), (1062, 226, 1248, 420)     # the YOUTUBE and CHANNEL sections under the display

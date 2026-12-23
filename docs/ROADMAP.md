@@ -112,7 +112,9 @@ Status, 2026-12-22 (beta on the Live III, not released):
 - Built, not confirmed on a device: the break pick on real records, a reopened project whose record has left the cache.
 - CHOKE (one switch, on by default: a pad that starts cuts the others off, on the beat when START ON is set) works on the Live III. An
   exported kit does not choke yet. Fixed: SYNC and MUSIC ONLY flipped every time a project was opened (2.2.4 has the same code).
-- Next: the crate, the library, factory presets, background chopping, keep-pitch sync, platter scratching.
+- Built and tested offline, not on a device: the crate (a star keeps a record and its pads in MPC Documents/CrateDigger/crate.txt; MY CRATE is a
+  fourth source) and dig presets on FILTERS (filters, source and SAMPLE switches; presets.txt next to it). Both are shared by every project.
+- Next: the library, factory presets, background chopping, keep-pitch sync, platter scratching.
 - H: the sampler look is Blender art on every tab. The deck look has the Blender turntable; its crate, amp and consoles stay as
   they were by choice. The SD88ME mark and sigil are on both looks.
 - Limit: the MPC tells a plugin when a screen button is pressed but not when it is let go, so HOLD and LOOP on a screen pad are tap to
