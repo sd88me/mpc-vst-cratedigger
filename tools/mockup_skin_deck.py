@@ -991,7 +991,7 @@ def unit(im, top, seed=61):
     stains(im, (646, top + 10, 1258, H), 6, color=(80, 60, 40), alpha=(6, 12), size=(10, 30), seed=seed + 3)
     dust(im, (646, top + 10, 1258, H), int((H - top) * 2), light=False, seed=seed + 4, alpha=(14, 50))
     for x in (653, 1251):
-        for y in (top + 18, H - 8):
+        for y in (max(top + 18, 13), H - 8):
             circle(d, (x, y), 2.6, fill=(150, 144, 130), outline=(70, 64, 54))
             d.line(B((x - 1.7, y - 0.6, x + 1.7, y + 0.6)), fill=(70, 64, 54), width=s(0.8))
     vfd_panel(im, STATUS_BOX, screws=False)
@@ -1006,11 +1006,11 @@ def engraved(im, xy, txt, size, anchor="mm", spacing=1.0, ink=(54, 46, 36)):
     text(im, xy, txt, size, ink, anchor=anchor, spacing=spacing)
 
 
-def console(im, title, seed=71):
+def console(im, title, seed=71, top=14):
     """FILTERS and FIND: the crate gives way to a console that matches the amp (the same cheeks, face and foot), its controls
     mounted in it. The status display and SEARCH sit along its foot as on the amp."""
-    unit(im, 14, seed=seed)
-    engraved(im, (668, 32), title, 11.5, anchor="lm", spacing=1.6)
+    unit(im, top, seed=seed)
+    engraved(im, (668, max(top + 18, 13)), title, 11.5, anchor="lm", spacing=1.6)
     d = ImageDraw.Draw(im, "RGBA")
     d.line(B((656, 566, 1248, 566)), fill=(90, 80, 64, 140), width=s(1))             # the foot's line, as on the amp
     d.line(B((656, 567, 1248, 567)), fill=(255, 250, 236, 90), width=s(1))
@@ -1026,24 +1026,24 @@ def vent(im, box, n=28):
         d.line(B((x - 1, y1 + 0.8, x + 1, y1 + 0.8)), fill=(255, 250, 236, 90), width=s(1))
 
 
-FILTER_VFD = (656, 38, 1248, 166)
+FILTER_VFD = (656, 25, 1248, 150)
 FILTER_X = [718 + i * 116.75 for i in range(5)]
 
 
 def filters_console(im):
-    console(im, "CRATE DIGGER  \u00b7  DISCOGS SELECTOR")
+    console(im, "CRATE DIGGER  \u00b7  DISCOGS SELECTOR", top=-10)
     vfd_panel(im, FILTER_VFD, screws=False)
     d = ImageDraw.Draw(im, "RGBA")
     for i, (num, name, value, v) in enumerate(FILTERS):
         cx = FILTER_X[i]
         if i:
             d.line(B((cx - 58, FILTER_VFD[1] + 12, cx - 58, FILTER_VFD[3] - 12)), fill=AMBER_LOW + (110,), width=s(1))
-        glow_text(im, (cx, 62), "%s  %s" % (num, name), 9, AMBER_LOW, blur=2, strength=1)
+        glow_text(im, (cx, 45), "%s  %s" % (num, name), 10, AMBER_DIM, blur=2, strength=1)
         fader_slot(im, cx, FADER_Y0, FADER_Y1)
-    engraved(im, (952, 548), "STYLE FOLLOWS GENRE    \u00b7    COUNTRY FOLLOWS REGION", 8)
+    engraved(im, (952, 549), "STYLE FOLLOWS GENRE    \u00b7    COUNTRY FOLLOWS REGION", 9)
 
 
-FADER_Y0, FADER_Y1 = 238, 458      # the filter faders' slots (the cap's centre runs FADER_Y0 + 10 .. FADER_Y1 - 10)
+FADER_Y0, FADER_Y1 = 228, 464      # the filter faders' slots (the cap's centre runs FADER_Y0 + 10 .. FADER_Y1 - 10)
 
 
 def fader_slot(im, cx, y0, y1, ticks=11):
@@ -1057,9 +1057,9 @@ def fader_slot(im, cx, y0, y1, ticks=11):
         d.line(B((cx - 24, y, cx - 15 if i % 5 else cx - 12, y)), fill=(54, 46, 36), width=s(1))
 
 
-FIND_SRC = [("DISCOGS", "source_discogs", (660, 40, 842, 88)), ("YOUTUBE", "source_youtube", (854, 40, 1052, 88)),
-            ("CHANNEL", "source_channel", (1064, 40, 1248, 88))]
-FIND_VFD = (656, 100, 1248, 214)
+FIND_SRC = [("DISCOGS", "source_discogs", (660, 27, 842, 79)), ("YOUTUBE", "source_youtube", (854, 27, 1052, 79)),
+            ("CHANNEL", "source_channel", (1064, 27, 1248, 79))]
+FIND_VFD = (656, 90, 1248, 216)
 FIND_COLS = [(664, 844), (856, 1052), (1064, 1240)]
 FIND_YT, FIND_CH = (656, 226, 1050, 420), (1062, 226, 1248, 420)     # the YOUTUBE and CHANNEL sections under the display
 FIND_KNOBS = [(1155, "CHANNEL", "channel")]
@@ -1069,19 +1069,19 @@ FIND_MUSIC = (680, 286, 836, 340)
 
 
 def find_console(im):
-    console(im, "CRATE DIGGER  \u00b7  SOURCE SELECTOR")
+    console(im, "CRATE DIGGER  \u00b7  SOURCE SELECTOR", top=-10)
     vfd_panel(im, FIND_VFD, screws=False)
     d = ImageDraw.Draw(im, "RGBA")
     for i, (x0, x1) in enumerate(FIND_COLS):
         if i:
             d.line(B((x0 - 6, FIND_VFD[1] + 10, x0 - 6, FIND_VFD[3] - 10)), fill=AMBER_LOW + (110,), width=s(1))
-    text(im, (672, 116), "FROM THE FILTERS TAB", 7, AMBER_LOW, anchor="lm", spacing=1)
+    text(im, (672, 107), "FROM THE FILTERS TAB", 8, AMBER_DIM, anchor="lm", spacing=1)
     for j, cap in enumerate(("GENRE", "STYLE", "DECADE", "COUNTRY")):
-        text(im, (672, 138 + j * 20), cap, 7, AMBER_LOW, anchor="lm", spacing=1)
-    text(im, (954, 116), "MUSIC ONLY", 7, AMBER_LOW, spacing=1)
+        text(im, (672, 130 + j * 22), cap, 8, AMBER_DIM, anchor="lm", spacing=1)
+    text(im, (954, 107), "MUSIC ONLY", 8, AMBER_DIM, spacing=1)
     for cx, cap, key in FIND_FADERS:
-        text(im, (cx, 166), cap, 7, AMBER_LOW, spacing=1)
-    text(im, (1072, 116), "CHANNELS.TXT", 7, AMBER_LOW, anchor="lm", spacing=1)
+        text(im, (cx, 163), cap, 8, AMBER_DIM, spacing=1)
+    text(im, (1072, 107), "CHANNELS.TXT", 8, AMBER_DIM, anchor="lm", spacing=1)
     for (x0, y0, x1, y1), title in ((FIND_YT, "YOUTUBE"), (FIND_CH, "YOUTUBE CHANNEL")):   # two sections, a bracket over each
         cx = (x0 + x1) / 2
         w = font(8).getlength(title) / S / 2 + 12
@@ -1095,7 +1095,7 @@ def find_console(im):
         knob(im, cx, 312, 38, 0.0, body=False, ink=(54, 46, 36))
     for cx, cap, key in FIND_FADERS:
         fader_slot(im, cx, *FIND_FADER_Y, ticks=6)
-    engraved(im, ((FIND_MUSIC[0] + FIND_MUSIC[2]) / 2, FIND_MUSIC[1] - 12), "YOUTUBE MUSIC ONLY", 7.5)
+    engraved(im, ((FIND_MUSIC[0] + FIND_MUSIC[2]) / 2, FIND_MUSIC[1] - 12), "YOUTUBE MUSIC ONLY", 8)
     vfd_panel(im, FIND_TEXT, screws=False)
     x0, y0, x1, y1 = FIND_TEXT
     text(im, (x0 + 14, (y0 + y1) / 2), "TEXT", 8, AMBER_LOW, anchor="lm", spacing=1.2)
@@ -1105,7 +1105,7 @@ def find_console(im):
         for i in range(n):
             x = kx - (n - 1) * 2.8 + i * 5.6
             d.rectangle(B((x - 1.6, ky + r_ - 1.2, x + 1.6, ky + r_ + 1.2)), fill=AMBER_DIM + (200,))
-    engraved(im, ((SKIN_BOX[0] + SKIN_BOX[2]) / 2, SKIN_BOX[1] - 9), "BACK TO THE SAMPLER", 6.5)
+    engraved(im, ((SKIN_BOX[0] + SKIN_BOX[2]) / 2, SKIN_BOX[1] - 9), "BACK TO THE SAMPLER", 8)
     vent(im, (700, 506, 1060, 540), n=36)
 
 
