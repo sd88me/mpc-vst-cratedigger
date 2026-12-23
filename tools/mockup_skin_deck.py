@@ -1088,7 +1088,7 @@ def find_console(im):
     text(im, (1072, 107), "CHANNELS.TXT", 8, AMBER_DIM, anchor="lm", spacing=1)
     for (x0, y0, x1, y1), title in ((FIND_YT, "YOUTUBE   (LENGTHS: LIBRARY TOO)"), (FIND_CH, "YOUTUBE CHANNEL")):   # two sections, a bracket over each
         cx = (x0 + x1) / 2
-        w = font(8).getlength(title) / S / 2 + 12
+        w = (font(8).getlength(title) / S + len(title) * 1.0) / 2 + 10      # the letters are spaced by 1
         d.line(B((x0 + 6, y0 + 8, cx - w, y0 + 8)), fill=(70, 60, 48, 170), width=s(1))
         d.line(B((cx + w, y0 + 8, x1 - 6, y0 + 8)), fill=(70, 60, 48, 170), width=s(1))
         for x in (x0 + 6, x1 - 6):
