@@ -2927,6 +2927,9 @@ static int v2_get_param(void *instance, const char *key, char *buf, int buf_len)
         unsigned int sec = (unsigned int)(total_sec % 60);
         return snprintf(buf, (size_t)buf_len, "%u:%02u", min, sec);
     }
+    if (strcmp(key, "playback_seconds") == 0) {   /* the SAMPLE tab's SET HERE: where the record is, to the millisecond */
+        return snprintf(buf, (size_t)buf_len, "%.3f", inst ? (double)track_pos_samples(inst) / (double)(MOVE_SAMPLE_RATE * 2) : 0.0);
+    }
     if (strcmp(key, "play_pause_step") == 0) {
         return snprintf(buf, (size_t)buf_len, "idle");
     }

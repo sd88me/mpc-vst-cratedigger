@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -41,6 +42,10 @@
 #include "params_gen.h"
 #include "varispeed.h"
 #include "label_tints.h"
+#include "sample/session.h"
+#include "sample/pad_player.h"
+#include "sample/pad_notes.h"
+#include "sample/spawn_io.h"
 
 extern "C" plugin_api_v2_t *move_plugin_init_v2(const host_api_v1_t *host);
 extern "C" void yt_set_token_file(const char *path);
@@ -102,6 +107,7 @@ struct Engine {
     float platter = 0.0f;                 /* the record's angle in degrees, turning while it plays (the deck skin's spinning record) */
     int arm = 0;                          /* the tonearm, 0..255: how far into the track the stylus is (dragging it seeks) */
     int tint = 0;                         /* the centre label's colour, 0..23 (from the cover art when there is one) */
+    unsigned char wave[cd::ENV_COLS];     /* the SAMPLE tab's waveform: per column, zone * 16 + height (0..47) */
     unsigned short art[ART_CELLS];        /* the deck skin's label display: the cover, 16 x 16 dots, each 8-level RGB (art_index) */
     int source = SRC_DISCOGS;             /* FIND tab: where SEARCH digs */
     int min_len = 0, max_len = 0;         /* YOUTUBE tab: indices into MIN_LENS / MAX_LENS */
@@ -122,6 +128,19 @@ struct Engine {
     bool sync_started = false;            /* MPC Play released the current track */
     std::atomic<bool> transport_playing{false};
     std::atomic<int> transport_edge{0};   /* +1 = MPC started, -1 = MPC stopped; worker consumes */
+    /* SAMPLE tab (src/sample): the pads of the dug record. The session and player belong to the plugin class; set once. */
+    cd::SampleSession *session = nullptr;
+    int pad_sel = 0;                      /* the pad the edit keys act on */
+    bool auto_dig = true;                 /* dig every record as it starts playing */
+    unsigned exp_mask = 0xff;             /* the pads EXPORT writes */
+    bool bits24 = false, tempo_lock = false, choke = true;
+    int quantize = 0;                     /* cd::Quantize */
+    int pad_modes[8] = {};                /* cd::PadMode of each pad: the MODE knob edits the selected pad's */
+    int pad_notes[8] = {36, 37, 38, 39, 40, 41, 42, 43};   /* each pad's MIDI note (pad_notes.h): base_note is the selected pad's */
+    bool learning = false;                /* LEARN: the next note in is the selected pad's */
+    std::string dug_url;                  /* the record the pads came from */
+    cd::Recipe recall;                    /* a loaded project's pads, until the worker hands them to the session */
+    std::string no_auto;                  /* the record on the deck when they came: AUTO CHOP must not replace them with its pads */
 };
 typedef Engine Plugin;   /* the helpers below keep their old signatures */
 
@@ -326,7 +345,21 @@ static void transport_edge_locked(Plugin *p, bool playing) {
     }
 }
 
+/* the SAMPLE tab's pad lengths, in beats: half a bar .. 8 bars */
+static const int PAD_BEATS[] = {2, 4, 8, 16, 32};
+static const int NPAD_BEATS = 5;
+static int pad_len_index(Plugin *p) {
+    const int b = p->session ? p->session->lengthBeats(p->pad_sel) : 16;
+    int best = 0;
+    for (int k = 1; k < NPAD_BEATS; ++k) if (std::abs(PAD_BEATS[k] - b) < std::abs(PAD_BEATS[best] - b)) best = k;
+    return best;
+}
+
 static int stepper_count(Plugin *p, int i) {
+    if (i == P_PAD_SEL) return cd::NPADS;
+    if (i == P_PAD_LEN) return NPAD_BEATS;
+    if (i == P_QUANTIZE || i == P_PAD_MODE) return 3;
+    if (i == P_BASE_NOTE) return 128;
     if (i == P_PAGE) return page_count(p);
     if (i == P_SOURCE) return NSOURCES;
     if (i == P_CHANNEL) return p->channels.empty() ? 1 : (int)p->channels.size();
@@ -336,6 +369,11 @@ static int stepper_count(Plugin *p, int i) {
     return dim_count(p, i);
 }
 static int stepper_index(Plugin *p, int i) {
+    if (i == P_PAD_SEL) return p->pad_sel;
+    if (i == P_PAD_LEN) return pad_len_index(p);
+    if (i == P_QUANTIZE) return p->quantize;
+    if (i == P_PAD_MODE) return p->pad_modes[p->pad_sel];
+    if (i == P_BASE_NOTE) return p->pad_notes[p->pad_sel];
     if (i == P_PAGE) return p->page;
     if (i == P_SOURCE) return p->source;
     if (i == P_CHANNEL) return p->chan;
@@ -345,6 +383,12 @@ static int stepper_index(Plugin *p, int i) {
     return i >= 0 && i < NDIMS ? p->dim[i] : 0;
 }
 static void stepper_set(Plugin *p, int i, int v) {
+    auto clampi = [](int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; };
+    if (i == P_PAD_SEL) { p->pad_sel = clampi(v, 0, cd::NPADS - 1); return; }
+    if (i == P_PAD_LEN) { if (p->session && v != pad_len_index(p)) p->session->setLength(p->pad_sel, PAD_BEATS[clampi(v, 0, NPAD_BEATS - 1)]); return; }
+    if (i == P_QUANTIZE) { p->quantize = clampi(v, 0, 2); return; }
+    if (i == P_PAD_MODE) { p->pad_modes[p->pad_sel] = clampi(v, 0, 2); return; }
+    if (i == P_BASE_NOTE) { cd::set_pad_note(p->pad_notes, p->pad_sel, clampi(v, 0, 127)); return; }
     if (i == P_PAGE) {
         int n = page_count(p);
         p->page = v < 0 ? 0 : v > n - 1 ? n - 1 : v;
@@ -445,9 +489,64 @@ static std::string now_playing_text(Plugin *p, int c) {
     return clip(t, 28) + "  |  " + clip(err, 52);
 }
 
+/* ---- SAMPLE tab text ---------------------------------------------------------------------------- */
+static std::string note_name(int n) {
+    static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return std::string(N[((n % 12) + 12) % 12]) + std::to_string(n / 12 - 2);   /* the MPC's octaves: 36 = C1 */
+}
+static std::string beats_text(int beats) {
+    if (beats == 2) return "1/2 BAR";
+    if (beats == 4) return "1 BAR";
+    return std::to_string(beats / 4) + " BARS";
+}
+static std::string mmss(double t) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%d:%04.1f", (int)t / 60, t - 60 * (int)(t / 60));
+    return b;
+}
+static std::string pad_text(Plugin *p, int k) {   /* a pad's caption: "MELODIC  4 BARS  AM" */
+    if (!p->session || !p->session->ready()) return "";
+    const std::vector<cd::Pad> pads = p->session->pads();
+    if (k >= (int)pads.size()) return "";
+    const cd::Pad &q = pads[(size_t)k];
+    std::string t = std::string(cd::role_name(q.role));
+    if (q.mod == cd::MOD_REVERSE) t += " REV";
+    if (q.mod == cd::MOD_SLOW) t += " SLOW";
+    t += "  " + beats_text(p->session->lengthBeats(k));
+    const std::string key = cd::key_name(q.key);
+    if (!key.empty()) t += "  " + key;
+    return t;
+}
+static std::string sample_status_text(Plugin *p) {
+    if (p->learning) return "LEARN: HIT THE PAD FOR PAD " + std::to_string(p->pad_sel + 1);
+    if (!p->session) return "PREPARING ENGINE";
+    const std::string s = p->session->status();
+    if (!s.empty()) return clip(s, 46);
+    return current_result(p) >= 0 ? "TAP CHOP TO MAKE PADS" : "PLAY A RECORD TO CHOP IT";
+}
+static std::string sel_text(Plugin *p) {
+    if (!p->session || !p->session->ready()) return "PAD " + std::to_string(p->pad_sel + 1);
+    const std::vector<cd::Pad> pads = p->session->pads();
+    if (p->pad_sel >= (int)pads.size()) return "";
+    const cd::Pad &q = pads[(size_t)p->pad_sel];
+    const cd::Analysis a = p->session->analysis();
+    char b[96];
+    const double len = q.end - q.start;
+    const double bpm = len > 0 ? p->session->lengthBeats(p->pad_sel) * 60.0 / len : 0;
+    std::snprintf(b, sizeof b, "PAD %d  %s - %s  %.1f BPM  %s", p->pad_sel + 1, mmss(q.start).c_str(), mmss(q.end).c_str(), bpm,
+                  cd::key_name(q.key).c_str());
+    (void)a;
+    return b;
+}
+
 static std::string display(Plugin *p, int i) {
     switch (PARAMS[i].type) {
     case T_STEPPER:
+        if (i == P_PAD_SEL) return "PAD " + std::to_string(p->pad_sel + 1);
+        if (i == P_PAD_LEN) return beats_text(PAD_BEATS[pad_len_index(p)]);
+        if (i == P_QUANTIZE) { static const char *const Q[3] = {"OFF", "BEAT", "BAR"}; return Q[p->quantize]; }
+        if (i == P_PAD_MODE) { static const char *const M[3] = {"ONE SHOT", "HOLD", "LOOP"}; return M[p->pad_modes[p->pad_sel]]; }
+        if (i == P_BASE_NOTE) return "PAD " + std::to_string(p->pad_sel + 1) + "  " + note_name(p->pad_notes[p->pad_sel]);
         if (i == P_PAGE) {
             char s[32];
             std::snprintf(s, sizeof s, "PAGE %d / %d", p->page + 1, page_count(p));
@@ -475,6 +574,12 @@ static std::string display(Plugin *p, int i) {
     }
     case T_TOGGLE:
         if (i == P_SKIN) return p->skin ? "DECK" : "SAMPLER";
+        if (i == P_AUTO_DIG) return p->auto_dig ? "ON" : "OFF";
+        if (i == P_BITS24) return p->bits24 ? "24-BIT" : "16-BIT";
+        if (i == P_TEMPO_LOCK) return p->tempo_lock ? "ON" : "OFF";
+        if (i == P_CHOKE) return p->choke ? "ON" : "OFF";
+        if (i == P_EXP_PAD) return (p->exp_mask >> p->pad_sel) & 1 ? "ENABLED" : "DISABLED";
+        if (i >= P_EXP_1 && i <= P_EXP_8) return (p->exp_mask >> (i - P_EXP_1)) & 1 ? "ON" : "OFF";
         return p->x2 ? "16%" : "8%";
     case T_ANIM: return "";   /* moves many times a second: no text, so no display updates */
     case T_SLOT: {
@@ -486,6 +591,9 @@ static std::string display(Plugin *p, int i) {
         if (i == P_SYNC_STATE) return p->sync ? "SYNC ON" : "SYNC OFF";
         if (i == P_TIME) return core_get(p, "playback_time");
         if (i == P_SEARCH_STATUS) return search_text(p);
+        if (i == P_SAMPLE_STATUS) return sample_status_text(p);
+        if (i >= P_PAD_INFO_1 && i <= P_PAD_INFO_8) return pad_text(p, i - P_PAD_INFO_1);
+        if (i == P_SEL_INFO) return sel_text(p);
         if (i == P_QUERY) return p->query.empty() ? std::string(p->kb ? "_" : "TAP TO TYPE") : upper(p->query) + (p->kb ? "_" : "");
         if (i == P_NOW_PLAYING) {
             int c = current_result(p);
@@ -668,8 +776,9 @@ public:
             {
                 int mx = i == P_GENRE ? N_CRATEDIG_GENRES : i == P_STYLE ? maxStyle : i == P_DECADE ? N_CRATEDIG_DECADES
                        : i == P_REGION ? N_CRATEDIG_REGIONS : i == P_COUNTRY ? maxCountry : i == P_PAGE ? 3 : i == P_SOURCE ? NSOURCES
-                       : i == P_CHANNEL ? (int)CHANNELS_MAX : i == P_MIN_LEN ? NMIN_LENS : i == P_MAX_LEN ? NMAX_LENS : 2;
-                addParam(mpc::intParam(s.key, s.name, 0, mx - 1, 0));
+                       : i == P_CHANNEL ? (int)CHANNELS_MAX : i == P_MIN_LEN ? NMIN_LENS : i == P_MAX_LEN ? NMAX_LENS
+                       : i == P_PAD_SEL ? cd::NPADS : i == P_PAD_LEN ? NPAD_BEATS : i == P_QUANTIZE || i == P_PAD_MODE ? 3 : i == P_BASE_NOTE ? 128 : 2;
+                addParam(mpc::intParam(s.key, s.name, 0, mx - 1, i == P_BASE_NOTE ? 36 : i == P_PAD_LEN ? 3 : 0));
                 stepMax_[i] = mx - 1;
                 break;
             }
@@ -692,6 +801,9 @@ public:
         last_ = new float[(size_t)NPARAMS];
         for (int i = 0; i < NPARAMS; ++i) { held_[i].store(false); release_[i].store(false); last_[i] = 0.0f; }
         art_blank(e_.art);
+        std::memset(e_.wave, 0, sizeof e_.wave);
+        session_.reset(new cd::SampleSession(bank_));
+        e_.session = session_.get();
         e_.api = move_plugin_init_v2(nullptr);
         skinFile_ = mpc::pluginFolder() + "/cratedigger-skin.txt";   // the skin switch: one setting for every instance and project
         e_.skin = readSkin();
@@ -703,6 +815,8 @@ public:
     {
         quit_.store(true);
         if (worker_.joinable()) worker_.join();
+        e_.session = nullptr;
+        session_.reset();   // its thread stops before the pads' buffers go (bank_)
         if (coverThread_.joinable()) coverThread_.join();
         if (e_.core) e_.api->destroy_instance(e_.core);
         delete[] held_;
@@ -746,6 +860,38 @@ public:
         }
         else   // varispeed, as a turntable (varispeed.h)
             used = varispeed_read(e_.ring, RING - 1, r, avail, frac_, rate, l, rr, n, pkL, pkR);
+        // the SAMPLE pads: the MPC's pads (each its own MIDI note) and the screen's
+        {
+            cd::PadPlayer::Event ev[64];
+            int nev = 0;
+            int notes[cd::NPADS];
+            for (int k = 0; k < cd::NPADS; ++k) notes[k] = padNote_[k].load(std::memory_order_relaxed);
+            for (int k = 0; k < ctx.numMidiEvents && nev < 64; ++k)
+            {
+                const mpc::MidiEvent &m = ctx.midi[k];
+                if (!m.isNoteOn() && !m.isNoteOff()) continue;
+                const int note = m.data[1];
+                if (m.isNoteOn() && learn_.load(std::memory_order_relaxed)) { learn_.store(false); learned_.store(note); continue; }
+                const int pad = cd::pad_for_note(notes, note);
+                if (pad < 0) continue;
+                cd::PadPlayer::Event &e = ev[nev++];
+                e.offset = m.sampleOffset;
+                e.pad = pad;
+                e.on = m.isNoteOn();
+                e.vel = m.data[2] / 127.0f;
+                if (e.on) hitPad_.store(e.pad, std::memory_order_relaxed);   // the screen follows the pad you hit
+            }
+            cd::Clock clk;
+            clk.valid = ctx.transport.valid && ctx.transport.tempoValid;
+            clk.playing = ctx.transport.playing && ctx.transport.ppqValid;
+            clk.bpm = ctx.transport.bpm;
+            clk.ppq = ctx.transport.ppqPos;
+            float *pl = ctx.outputs[0], *pr = ctx.outputs[1];
+            const float g = gainNow_.load(std::memory_order_relaxed);
+            player_.gain.store(g, std::memory_order_relaxed);
+            player_.process(pl, pr, n, ctx.sampleRate, clk, ev, nev);
+            for (int k = 0; k < n; ++k) { pkL = std::max(pkL, std::fabs(pl[k])); pkR = std::max(pkR, std::fabs(pr[k])); }
+        }
         // the level meter: the block peak, falling away between blocks (read by the worker, which tells the host)
         peakL_.store(std::max(pkL, peakL_.load() * 0.96f));
         peakR_.store(std::max(pkR, peakR_.load() * 0.96f));
@@ -785,6 +931,7 @@ public:
             }
             char b[32];
             e_.gain = plain;
+            gainNow_.store(plain);   // the pads follow GAIN too
             std::snprintf(b, sizeof b, "%.3f", plain);
             core_set(&e_, "gain", b);
             return;
@@ -803,6 +950,24 @@ public:
             {   // global, not part of a project: a project load leaves it alone (the worker re-asserts it)
                 const int v = plain >= 0.5f ? 1 : 0;
                 if (!loading_.load() && v != e_.skin) { e_.skin = v; skinDirty_.store(true); }
+                return;
+            }
+            if (index == P_AUTO_DIG) { e_.auto_dig = plain >= 0.5f; dirty_.store(true); return; }
+            if (index == P_EXP_PAD)
+            {
+                const unsigned bit = 1u << e_.pad_sel;
+                e_.exp_mask = plain >= 0.5f ? (e_.exp_mask | bit) : (e_.exp_mask & ~bit);
+                dirty_.store(true);
+                return;
+            }
+            if (index == P_BITS24) { e_.bits24 = plain >= 0.5f; dirty_.store(true); return; }
+            if (index == P_CHOKE) { e_.choke = plain >= 0.5f; player_.choke.store(e_.choke); dirty_.store(true); return; }
+            if (index == P_TEMPO_LOCK) { e_.tempo_lock = plain >= 0.5f; player_.lock.store(e_.tempo_lock); dirty_.store(true); return; }
+            if (index >= P_EXP_1 && index <= P_EXP_8)
+            {
+                const unsigned bit = 1u << (index - P_EXP_1);
+                e_.exp_mask = plain >= 0.5f ? (e_.exp_mask | bit) : (e_.exp_mask & ~bit);
+                dirty_.store(true);
                 return;
             }
             e_.x2 = plain >= 0.5f;   // P_PITCH_X2: part of the project, like the fader
@@ -837,14 +1002,54 @@ public:
     void saveExtraState(std::vector<uint8_t> &out) override
     {
         std::lock_guard<std::mutex> lk(e_.lock);
-        const std::string s = "q=" + e_.query;
+        std::string s = "pm=";
+        for (int k = 0; k < 8; ++k) s += (char)('0' + e_.pad_modes[k]);
+        s += ";pn=";
+        for (int k = 0; k < 8; ++k) s += (k ? "," : "") + std::to_string(e_.pad_notes[k]);
+        {   // the record the pads came from and where they sit in it, with its length first (it holds free text)
+            const cd::Recipe r = !e_.recall.empty() ? e_.recall : session_ ? session_->recipe() : cd::Recipe();
+            const std::string t = r.empty() ? "" : r.text();
+            if (!t.empty() && t.size() < 8000) s += ";rc=" + std::to_string(t.size()) + ":" + t;
+        }
+        s += ";q=" + e_.query;
         out.assign(s.begin(), s.end());
     }
     void loadExtraState(const uint8_t *data, size_t size) override
     {
-        if (!data || size < 2 || std::memcmp(data, "q=", 2) != 0) return;
+        if (!data || size < 2) return;
         std::lock_guard<std::mutex> lk(e_.lock);
-        e_.query = std::string(reinterpret_cast<const char *>(data) + 2, size - 2).substr(0, QUERY_MAX);
+        const char *c = reinterpret_cast<const char *>(data);
+        if (size >= 12 && std::memcmp(c, "pm=", 3) == 0 && c[11] == ';')
+        {   // each pad's mode, then the query
+            for (int k = 0; k < 8; ++k) e_.pad_modes[k] = c[3 + k] >= '0' && c[3 + k] <= '2' ? c[3 + k] - '0' : 0;
+            c += 12; size -= 12;
+        }
+        std::string rest(c, size);
+        if (rest.compare(0, 3, "pn=") == 0)
+        {   // each pad's note
+            int v[8];
+            const size_t end = rest.find(';');
+            if (end == std::string::npos) return;
+            if (std::sscanf(rest.c_str(), "pn=%d,%d,%d,%d,%d,%d,%d,%d;", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7) == 8)
+                for (int k = 0; k < 8; ++k) e_.pad_notes[k] = std::max(0, std::min(127, v[k]));
+            rest.erase(0, end + 1);
+        }
+        else
+        {   // an earlier beta: one note, pad 1's, with the others counted up from it
+            const int base = e_.pad_notes[e_.pad_sel];
+            for (int k = 0; k < 8; ++k) e_.pad_notes[k] = std::min(127, base + k);
+        }
+        if (rest.compare(0, 3, "rc=") == 0)
+        {   // the pads' record: the worker digs it again (a state without one leaves the pads alone)
+            const size_t colon = rest.find(':');
+            const size_t len = colon == std::string::npos || colon > 8 ? 0 : (size_t)std::max(0, std::atoi(rest.c_str() + 3));
+            if (!len || len > 8000 || colon + 1 + len >= rest.size() || rest[colon + 1 + len] != ';') return;
+            cd::Recipe r;
+            if (cd::Recipe::parse(rest.substr(colon + 1, len), r)) e_.recall = r;
+            rest.erase(0, colon + 1 + len + 1);
+        }
+        if (rest.compare(0, 2, "q=") != 0) return;
+        e_.query = rest.substr(2, QUERY_MAX);
     }
 
     // A project saved by the 1.x wrapper build: "g=..;s=..;d=..;r=..;c=..;gain=..;src=..;ch=..;ml=..;xl=..;mu=..;q=..".
@@ -905,11 +1110,13 @@ private:
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - pressAt_[i]).count() < TAP_GAP_MS) return;
+        const bool load = loading_.load();   // a loaded state says what the button is: it is not a tap
+        if (!load && std::chrono::duration_cast<std::chrono::milliseconds>(now - pressAt_[i]).count() < TAP_GAP_MS) return;
         pressAt_[i] = now;
-        if (i == P_MUSIC_BTN) e_.music = !e_.music;
+        if (i == P_MUSIC_BTN) e_.music = load ? plain > 0.5f : !e_.music;
         else   // P_TRANSPORT_SYNC
         {
+            if (load && e_.sync == (plain > 0.5f)) return;
             e_.sync = !e_.sync;
             sync_.store(e_.sync);
             e_.transport_playing.store(false);
@@ -968,7 +1175,17 @@ private:
         else if (i == P_STOP) core_set(p, "stop_step", "trigger");
         else if (i == P_REWIND_15) core_set(p, "rewind_15_step", "trigger");
         else if (i == P_FORWARD_15) core_set(p, "forward_15_step", "trigger");
+        else if (i >= P_WP_0 && i < P_WP_0 + WAVE_TAPS) wavePick(i - P_WP_0);
         else if (i == P_PITCH_RESET) { p->pitch = 0.0f; rate_.store(rate_of(p)); }
+        else if (i >= P_PAD_1 && i <= P_PAD_8) { p->pad_sel = i - P_PAD_1; LOG("pad %d tapped\n", p->pad_sel + 1); player_.hit(p->pad_sel); }
+        else if (i == P_DIG) digCurrent(true);
+        else if (i == P_NUDGE_BAR_BACK || i == P_NUDGE_BEAT_BACK || i == P_NUDGE_BEAT_FWD || i == P_NUDGE_BAR_FWD)
+            session_->nudge(p->pad_sel, i == P_NUDGE_BAR_BACK ? -4 : i == P_NUDGE_BEAT_BACK ? -1 : i == P_NUDGE_BEAT_FWD ? 1 : 4);
+        else if (i == P_REROLL) session_->reroll(p->pad_sel);
+        else if (i == P_SET_HERE && !p->dug_url.empty() && core_get(p, "stream_url") == p->dug_url)
+            session_->setStartAt(p->pad_sel, std::atof(core_get(p, "playback_seconds").c_str()));
+        else if (i == P_EXPORT && session_->ready()) session_->exportPads(p->exp_mask, p->bits24 ? 24 : 16, "");
+        else if (i == P_LEARN) { p->learning = !p->learning; learn_.store(p->learning); }
         dirty_.store(true);
     }
 
@@ -998,6 +1215,16 @@ private:
         return n > 1 && R > 0 ? std::round((float)idx * (float)R / (float)(n - 1)) : 0.0f;
     }
 
+    // A tap on the waveform: the needle goes to that slice of the record once it rests (the same path as dragging the arm). Under lock.
+    static const int WAVE_TAPS = 52;
+    void wavePick(int k)
+    {
+        if (core_get(&e_, "stream_url").empty()) return;
+        e_.arm = std::max(0, std::min(255, (k * 256 + 128) / WAVE_TAPS));
+        armDrag_ = true;
+        armAt_ = nowMs();
+    }
+
     // The tonearm moved: our own value coming back from the host, or the user dragging it (on the screen or a Q-Link). A drag holds the
     // arm where it was let go and seeks there once it rests (animate). Under lock.
     void armMoved(int v)
@@ -1018,8 +1245,17 @@ private:
         case T_STEPPER: return hostOf(i, stepper_index(&e_, i));
         case T_OPTION: return e_.kb ? 1.0f : 0.0f;
         case T_FLOAT: return i == P_PITCH ? e_.pitch : e_.gain;
-        case T_TOGGLE: return i == P_SKIN ? (float)e_.skin : (e_.x2 ? 1.0f : 0.0f);
+        case T_TOGGLE:
+            if (i == P_SKIN) return (float)e_.skin;
+            if (i == P_AUTO_DIG) return e_.auto_dig ? 1.0f : 0.0f;
+            if (i == P_EXP_PAD) return (e_.exp_mask >> e_.pad_sel) & 1 ? 1.0f : 0.0f;
+            if (i == P_BITS24) return e_.bits24 ? 1.0f : 0.0f;
+            if (i == P_TEMPO_LOCK) return e_.tempo_lock ? 1.0f : 0.0f;
+            if (i == P_CHOKE) return e_.choke ? 1.0f : 0.0f;
+            if (i >= P_EXP_1 && i <= P_EXP_8) return (e_.exp_mask >> (i - P_EXP_1)) & 1 ? 1.0f : 0.0f;
+            return e_.x2 ? 1.0f : 0.0f;
         case T_ANIM:
+            if (i >= P_WF_0 && i < P_WF_0 + cd::ENV_COLS) return (float)e_.wave[i - P_WF_0];
             if (i >= P_ART_0) return (float)e_.art[i - P_ART_0];
             return i == P_PLATTER ? std::floor(e_.platter) : i == P_ARM ? (float)e_.arm : (float)e_.tint;
         case T_SLOT: return current_result(&e_) == e_.page * SLOTS + (i - P_RESULT_1) ? 1.0f : 0.0f;
@@ -1056,6 +1292,30 @@ private:
     // One worker pass (every ~50 ms): release buttons, keep the host in step with the state, ask it to re-read changed text.
     // The deck skin's moving parts: the record turns while it plays (33 1/3 rpm = 200 degrees a second, times the rate), the tonearm
     // follows the track (frame 0 at the lead-in, 31 at the end). And the global skin switch, shared through a file. Worker thread.
+    // The SAMPLE tab's waveform: the record's loudness in ENV_COLS columns, each tagged with the zone it is in (0 outside the pads,
+    // 1 inside a pad, 2 inside the selected pad). Under lock.
+    void waveCells()
+    {
+        unsigned char w[cd::ENV_COLS];
+        std::memset(w, 0, sizeof w);
+        if (session_ && session_->ready())
+        {
+            const std::vector<float> env = session_->envelope();
+            const std::vector<cd::Pad> pads = session_->pads();
+            const double dur = session_->duration();
+            if ((int)env.size() == cd::ENV_COLS && dur > 0)
+                for (int c = 0; c < cd::ENV_COLS; ++c)
+                {
+                    const double t = (c + 0.5) * dur / cd::ENV_COLS;
+                    int zone = 0;
+                    for (size_t k = 0; k < pads.size(); ++k)
+                        if (t >= pads[k].start && t < pads[k].end) zone = std::max(zone, (int)k == e_.pad_sel ? 2 : 1);
+                    w[c] = (unsigned char)(zone * 16 + std::min(15, (int)std::lround(env[(size_t)c] * 15.0f)));
+                }
+        }
+        std::memcpy(e_.wave, w, sizeof w);
+    }
+
     void animate()
     {
         const long long now = nowMs();
@@ -1063,6 +1323,7 @@ private:
         lastAnim_ = now;
         {
             std::lock_guard<std::mutex> lk(e_.lock);
+            waveCells();
             if (e_.core)
             {
                 // the record turns on the 64-bit MPCs only: the redraw costs a Gen1 (armv7) more than it is worth
@@ -1140,9 +1401,69 @@ private:
         std::rename(tmp.c_str(), skinFile_.c_str());
     }
 
+    // CHOP (or a new record with AUTO on): fetch, analyse and cut the playing record into pads. Under lock.
+    void digCurrent(bool manual)
+    {
+        const int c = current_result(&e_);
+        const std::string url = core_get(&e_, "stream_url");
+        if (!session_) return;
+        if (manual && url.empty() && session_->state() == cd::SampleSession::FAILED)
+        {   // nothing on the deck and the last record did not come (a project opened offline): CHOP tries it again
+            const cd::Recipe r = session_->recipe();
+            if (!r.empty()) session_->restore(r);
+            return;
+        }
+        if (c < 0 || url.empty()) return;
+        if (!manual && (url == e_.dug_url || url == e_.no_auto)) return;
+        e_.no_auto.clear();
+        e_.dug_url = url;
+        const std::string t = core_get_idx(&e_, "search_result_title_%d", c), ch = core_get_idx(&e_, "search_result_channel_%d", c),
+                          yr = core_get_idx(&e_, "search_result_year_%d", c), src = core_get_idx(&e_, "search_result_url_%d", c);
+        std::string title = ch.empty() ? t : t + " - " + ch;
+        std::string note = title + (yr.empty() ? "" : " (" + yr + ")") + "\n" + src;
+        LOG("dig %s (%s)\n", src.c_str(), manual ? "CHOP" : "auto");
+        session_->dig(src.empty() ? url : src, title, note);
+    }
+
+    // the SAMPLE tab's settings to the pad player, and a learned note back to the state. Worker thread.
+    void syncPads()
+    {
+        std::lock_guard<std::mutex> lk(e_.lock);
+        const int hp = hitPad_.exchange(-1);
+        if (hp >= 0) e_.pad_sel = hp;
+        const int l = learned_.exchange(-1);
+        if (l >= 0) { cd::set_pad_note(e_.pad_notes, e_.pad_sel, l); e_.learning = false; dirty_.store(true); LOG("pad %d is note %d\n", e_.pad_sel + 1, l); }
+        if (!learn_.load()) e_.learning = false;
+        for (int k = 0; k < cd::NPADS; ++k) player_.setMode(k, e_.pad_modes[k]);
+        player_.quantize.store(e_.quantize);
+        player_.lock.store(e_.tempo_lock);
+        player_.choke.store(e_.choke);
+        for (int k = 0; k < cd::NPADS; ++k) padNote_[k].store(e_.pad_notes[k]);
+        {   // a line in the log when the pads did something, to see what the host sent and what the player did
+            const unsigned h = player_.nHits.load(), on = player_.nOn.load(), off = player_.nOff.load(), ad = player_.nAdopt.load();
+            if (h != lh_ || on != lon_ || off != loff_ || ad != lad_)
+            {
+                lh_ = h; lon_ = on; loff_ = off; lad_ = ad;
+                LOG("pads: screen hits %u, midi on %u off %u, new cuts %u, sounding %02x, sel %d, modes %d%d%d%d%d%d%d%d\n", h, on, off, ad, player_.playingMask(),
+                    e_.pad_sel + 1, e_.pad_modes[0], e_.pad_modes[1], e_.pad_modes[2], e_.pad_modes[3], e_.pad_modes[4], e_.pad_modes[5], e_.pad_modes[6], e_.pad_modes[7]);
+            }
+        }
+        if (!e_.recall.empty() && session_ && e_.core)
+        {
+            LOG("recall %s (%d pads)\n", e_.recall.url.c_str(), (int)e_.recall.cuts.size());
+            e_.dug_url = e_.recall.url;
+            e_.no_auto = core_get(&e_, "stream_url");
+            session_->restore(e_.recall);
+            e_.recall = cd::Recipe();
+        }
+        if (e_.auto_dig) digCurrent(false);
+    }
+    unsigned lh_ = 0, lon_ = 0, loff_ = 0, lad_ = 0;
+
     void uiPass(bool force)
     {
         animate();
+        syncPads();
         const long long pg = pendingAt_.load();
         if (pg && (force || nowMs() - pg >= 40))
         {
@@ -1211,6 +1532,11 @@ private:
                 e_.core = e_.api->create_instance(dir.c_str(), nullptr);
                 if (!e_.core) e_.engine_error = "ENGINE FAILED TO START";
                 else { core_set(&e_, "search_provider", "cratedig"); core_set(&e_, "gain", "1.000"); }
+                // the SAMPLE tab: records cached and pads exported in the MPC's documents folder (else the plugin folder)
+                const std::string docs = cd::documents_folder(mpc::pluginFolder());
+                session_->setIO(cd::spawn_io(dir, docs + "/CrateDigger/.cache", 12, mpc::contentPath("engine") + "/bin/cd_fetch.py"));
+                session_->setExportRoot(docs);
+                LOG("sample: documents %s\n", docs.c_str());
             }
             LOG("engine '%s' core=%p %s\n", dir.c_str(), e_.core, e_.engine_error.c_str());
         }
@@ -1243,6 +1569,13 @@ public:
 #endif
 private:
     Engine e_;
+    cd::PadBank bank_;                                  // before the session and the player, which use it
+    cd::PadPlayer player_{bank_};
+    std::unique_ptr<cd::SampleSession> session_;
+    std::atomic<bool> learn_{false};                    // LEARN armed: process() takes the next note as the selected pad's
+    std::atomic<int> learned_{-1}, hitPad_{-1};
+    std::atomic<int> padNote_[cd::NPADS] = {{36}, {37}, {38}, {39}, {40}, {41}, {42}, {43}};
+    std::atomic<float> gainNow_{1.0f};
     std::thread worker_;
     std::atomic<bool> quit_{false}, resync_{false}, dirty_{false}, sync_{false};
     std::atomic<long long> pendingAt_{0};

@@ -69,7 +69,7 @@ int main(void) {
     for (int r = 0; r < N_CRATEDIG_REGIONS; r++) g_maxCountry = std::max(g_maxCountry, N_COUNTRIES_BY_REGION[r]);
     AEffect *a = VSTPluginMain(host), *b = VSTPluginMain(host);
     CHECK(a && b && a != b, "two instances");
-    CHECK(a->npar == NPARAMS && NPARAMS == 371, "param count %d", a->npar);
+    CHECK(a->npar == NPARAMS && NPARAMS == 572, "param count %d", a->npar);
     char name[64];
     a->d(a, 8, P_GAIN, 0, name, 0);
     CHECK(!strcmp(name, "Gain"), "name of gain is '%s'", name);
@@ -176,6 +176,26 @@ int main(void) {
     a->pr(a, 0, out, 128);
     CHECK(L[0] == 0.0f && R[127] == 0.0f, "audio is not silent without an engine");
 
+    /* LEARN gives the selected pad a note and leaves the others alone */
+    {
+        struct Midi { int32_t type, size, delta, flags, len, off; unsigned char d[4]; char x[4]; };
+        struct { int32_t n; intptr_t r; Midi *e[2]; } evs;
+        auto learn = [&](int pad, int note) {
+            a->setP(a, P_PAD_SEL, pad / 7.0f); settle(100);
+            a->setP(a, P_LEARN, 1.0f); settle(100);
+            Midi m = {1, (int32_t)sizeof(Midi), 0, 0, 0, 0, {0x90, (unsigned char)note, 100, 0}, {0}};
+            evs.n = 1; evs.r = 0; evs.e[0] = &m; evs.e[1] = nullptr;
+            a->d(a, 25, 0, 0, &evs, 0);
+            a->pr(a, 0, out, 128); settle(200);
+        };
+        learn(0, 60);
+        learn(1, 26);
+        CHECK(text(a, P_BASE_NOTE).compare(0, 5, "PAD 2") == 0, "learned pad '%s'", text(a, P_BASE_NOTE).c_str());
+        CHECK(fabs(a->getP(a, P_BASE_NOTE) * 127 - 26) < 0.01, "pad 2's note %f", a->getP(a, P_BASE_NOTE) * 127);
+        a->setP(a, P_PAD_SEL, 0.0f); settle(100);
+        CHECK(fabs(a->getP(a, P_BASE_NOTE) * 127 - 60) < 0.01, "pad 1's note after learning pad 2: %f", a->getP(a, P_BASE_NOTE) * 127);
+    }
+
     /* state: the framework chunk round-trips, and the typed text is part of it */
     void *ck = nullptr;
     intptr_t len = a->d(a, 23, 0, 0, &ck, 0);
@@ -191,6 +211,62 @@ int main(void) {
     CHECK(text(b, P_STYLE) == text(a, P_STYLE), "style after load '%s' vs '%s'", text(b, P_STYLE).c_str(), text(a, P_STYLE).c_str());
     CHECK(text(b, P_SOURCE) == "YOUTUBE", "source after load '%s'", text(b, P_SOURCE).c_str());
     CHECK(text(b, P_QUERY) == "Q", "typed text after load '%s'", text(b, P_QUERY).c_str());
+
+    CHECK(saved.find(";pn=60,26,38,39,40,41,42,43;") != std::string::npos, "the pads' notes are not in the chunk");
+    CHECK(fabs(b->getP(b, P_BASE_NOTE) * 127 - 60) < 0.01, "pad 1's note after load");
+    b->setP(b, P_PAD_SEL, 1 / 7.0f); settle(100);
+    CHECK(fabs(b->getP(b, P_BASE_NOTE) * 127 - 26) < 0.01, "pad 2's note after load");
+
+    /* a project with pads: the record's recipe is kept while there is no engine to dig it with, and typed text after it still loads */
+    {
+        const std::string rc = "1\nhttps://www.youtube.com/watch?v=x;q=1\nA; title\nnote\x1fline\n1000 16 0 0\n2000 16 0 0\n3000 8 0 1\n4000 16 0 2\n5000 16 0 0\n6000 16 0 0\n7000 8 0 3\n8000 4 2 4\n";
+        const size_t at = saved.find("pm="), q = saved.find(";q=", at);
+        CHECK(at != std::string::npos && q != std::string::npos, "no extra state");
+        std::string w = saved;
+        w.insert(q, ";rc=" + std::to_string(rc.size()) + ":" + rc);
+        const uint32_t n = (uint32_t)(w.size() - at);
+        for (int i = 0; i < 4; ++i) w[at - 4 + (size_t)i] = (char)(n >> (8 * i));
+        b->d(b, 24, 0, (intptr_t)w.size(), (void *)w.data(), 0);
+        settle(300);
+        void *c2 = nullptr;
+        const intptr_t l2 = b->d(b, 23, 0, 0, &c2, 0);
+        const std::string again((const char *)c2, (size_t)l2);
+        CHECK(again.find(rc) != std::string::npos, "the pads' recipe did not survive a load and save");
+        CHECK(text(b, P_QUERY) == "Q", "typed text after a recipe '%s'", text(b, P_QUERY).c_str());
+    }
+
+    /* CHOKE is saved with the project */
+    {
+        AEffect *s1 = VSTPluginMain(host), *s2 = VSTPluginMain(host);
+        settle(200);
+        CHECK(s1->getP(s1, P_CHOKE) > 0.5f, "CHOKE should start on");
+        s1->setP(s1, P_CHOKE, 0.0f); settle(200);
+        void *k = nullptr;
+        const intptr_t n = s1->d(s1, 23, 0, 0, &k, 0);
+        s2->d(s2, 24, 0, n, k, 0); settle(300);
+        CHECK(s2->getP(s2, P_CHOKE) < 0.5f && text(s2, P_CHOKE) == "OFF", "CHOKE after load %.1f '%s'", s2->getP(s2, P_CHOKE), text(s2, P_CHOKE).c_str());
+        s1->d(s1, 1, 0, 0, nullptr, 0); s2->d(s2, 1, 0, 0, nullptr, 0);
+    }
+
+    /* SYNC and MUSIC ONLY come back as they were saved (a load is not a tap: it must not flip them) */
+    for (int on = 0; on < 2; ++on)
+    {
+        AEffect *s1 = VSTPluginMain(host), *s2 = VSTPluginMain(host);
+        settle(200);
+        if (on) { s1->setP(s1, P_TRANSPORT_SYNC, 1.0f); s1->setP(s1, P_MUSIC_BTN, 1.0f); settle(400); }
+        else { s2->setP(s2, P_TRANSPORT_SYNC, 1.0f); s2->setP(s2, P_MUSIC_BTN, 1.0f); settle(400); }
+        void *k = nullptr;
+        const intptr_t n = s1->d(s1, 23, 0, 0, &k, 0);
+        const std::string st((const char *)k, (size_t)n);
+        for (int again = 0; again < 2; ++again)
+        {
+            s2->d(s2, 24, 0, (intptr_t)st.size(), (void *)st.data(), 0);
+            settle(400);
+            CHECK((s2->getP(s2, P_TRANSPORT_SYNC) > 0.5f) == (on == 1), "SYNC saved %d came back %.1f (load %d)", on, s2->getP(s2, P_TRANSPORT_SYNC), again + 1);
+            CHECK((s2->getP(s2, P_MUSIC_BTN) > 0.5f) == (on == 1), "MUSIC ONLY saved %d came back %.1f (load %d)", on, s2->getP(s2, P_MUSIC_BTN), again + 1);
+        }
+        s1->d(s1, 1, 0, 0, nullptr, 0); s2->d(s2, 1, 0, 0, nullptr, 0);
+    }
 
     /* a project saved by the 1.x wrapper build */
     AEffect *c = VSTPluginMain(host);
