@@ -51,6 +51,25 @@ private:
     std::vector<Record> recs_;
 };
 
+// When a starred record's pads in the crate should follow the pads on screen: after an edit (or a new CHOP), not because an older project
+// with other pads was opened.
+class CrateFollow
+{
+public:
+    void opened(const Recipe &r) { url_ = r.url; seen_ = cuts(r); }      // a project brought these pads
+    bool moved(const Recipe &now, const Recipe &kept)                    // looked at now and then: true when the crate should take now's pads
+    {
+        const std::string t = cuts(now);
+        const bool same = now.url == url_, edit = same && t != seen_;
+        url_ = now.url;
+        seen_ = t;
+        return t != cuts(kept) && (edit || kept.cuts.empty());
+    }
+private:
+    static std::string cuts(const Recipe &r) { Recipe c; c.url = "-"; c.cuts = r.cuts; return c.text(); }
+    std::string url_, seen_;
+};
+
 struct Preset
 {
     std::string name;

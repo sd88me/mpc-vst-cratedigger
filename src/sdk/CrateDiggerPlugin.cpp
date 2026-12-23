@@ -313,6 +313,10 @@ static cd::Record star_target(Plugin *p) {
         cd::Record e;
         e.provider = "youtube";
         e.r = r;
+        const int sec = p->session && p->session->ready() ? (int)p->session->duration() : 0;
+        char b[16];
+        std::snprintf(b, sizeof b, "%d:%02d", sec / 60 % 1000, sec % 60);
+        if (sec > 0) e.duration = b;
         return e;
     }
     cd::Record e = p->now;
@@ -475,14 +479,14 @@ static void preset_pick(Plugin *p, int i) {
 }
 static std::string preset_title(Plugin *p) {   /* a name from what it digs: "ACID HOUSE 1990S GERMANY", "YOUTUBE AMEN BREAK" */
     std::string t;
-    auto put = [&](const std::string &x) { if (!x.empty()) t += (t.empty() ? "" : " ") + x; };
+    auto put = [&](const std::string &x) { if (!x.empty() && x != "Any") t += (t.empty() ? "" : " ") + x; };
     if (p->source == SRC_CHANNEL && p->chan < (int)p->channels.size()) put(p->channels[(size_t)p->chan].name);
     else if (p->source == SRC_YOUTUBE) put("YOUTUBE");
-    else if (p->source == SRC_CRATE) put("MY CRATE");
-    else {
+    else {   /* the filters: FILTERS digs Discogs with them whatever the source */
         put(dim_value(p, DIM_STYLE)[0] ? dim_value(p, DIM_STYLE) : dim_value(p, DIM_GENRE));
         put(dim_value(p, DIM_DECADE));
         put(dim_value(p, DIM_COUNTRY)[0] ? dim_value(p, DIM_COUNTRY) : dim_value(p, DIM_REGION));
+        if (t.empty() && p->source == SRC_CRATE) put("MY CRATE");
     }
     put(p->query);
     return t.empty() ? "ANYTHING" : upper(t).substr(0, 40);
@@ -1516,7 +1520,8 @@ private:
                 const bool spinning = SPIN_RECORD && !e_.hold && core_get(&e_, "stream_status") == "streaming";
                 if (spinning) e_.platter = std::fmod(e_.platter + 200.0f * rate_of(&e_) * std::min(dt, 0.25f), 360.0f);
                 const bool deck = on_deck(&e_);
-                const int dur = deck ? clock_seconds(e_.now.duration) : 0;
+                int dur = deck ? clock_seconds(e_.now.duration) : 0;
+                if (deck && dur <= 0 && session_->ready() && session_->recipe().url == e_.now.r.url) dur = (int)session_->duration();   // starred from a reopened project: no length with it
                 const int at = clock_seconds(core_get(&e_, "playback_time"));
                 const bool loaded = dur > 0;
                 if (armDrag_ && loaded && now - armAt_ >= ARM_REST_MS)
@@ -1643,6 +1648,7 @@ private:
             LOG("recall %s (%d pads)\n", e_.recall.url.c_str(), (int)e_.recall.cuts.size());
             e_.dug_url = e_.recall.url;
             e_.no_auto = core_get(&e_, "stream_url");
+            follow_.opened(e_.recall);   // a project's pads are not an edit: the crate keeps its own
             session_->restore(e_.recall);
             e_.recall = cd::Recipe();
         }
@@ -1674,12 +1680,7 @@ private:
                 {   // the pads of a starred record moved: the crate follows
                     const cd::Recipe r = session_->recipe();
                     const int i = r.cuts.size() == (size_t)cd::NPADS ? crate_find(&e_, r.url) : -1;
-                    if (i >= 0)
-                    {
-                        cd::Recipe was = r;
-                        was.cuts = e_.crate[(size_t)i].r.cuts;
-                        if (was.text() != r.text()) { cutsUrl = r.url; cuts = r.cuts; }
-                    }
+                    if (i >= 0 && follow_.moved(r, e_.crate[(size_t)i].r)) { cutsUrl = r.url; cuts = r.cuts; }
                 }
             }
             bool c = false, b = false;
@@ -1719,6 +1720,7 @@ private:
         }
     }
     std::thread library_;
+    cd::CrateFollow follow_;
 
     void uiPass(bool force)
     {
@@ -1768,6 +1770,8 @@ private:
             if (PARAMS[i].type == T_READOUT) { counter_[i] = (counter_[i] + 1) & 255; v = (float)counter_[i]; }
             else { std::lock_guard<std::mutex> lk(e_.lock); v = want(i); }
             if (i == P_ARM) { std::lock_guard<std::mutex> lk(e_.lock); armSent_[armSentN_++ % 4] = (int)v; }
+            // a result row that went dark (or lit) on our side: the next tap is a change from this value, not from the last tap's
+            if (PARAMS[i].type == T_SLOT) { std::lock_guard<std::mutex> lk(e_.lock); last_[i] = v; }
             store(i, v);
             notifyHostParameterChanged(i);
         }

@@ -272,6 +272,7 @@ int main(void) {
         s2->setP(s2, P_CHOKE, 1.0f); s2->setP(s2, P_DECADE, 0.0f); s2->setP(s2, P_SOURCE_DISCOGS, 1.0f); settle();
         CHECK(text(s2, P_PRESET) == name + " *", "a changed preset '%s'", text(s2, P_PRESET).c_str());
         s2->setP(s2, P_PRESET_SAVE, 0.0f); s2->setP(s2, P_PRESET_SAVE, 1.0f); settle(400);
+        CHECK(text(s2, P_PRESET).find("ANY ") == std::string::npos && text(s2, P_PRESET).find(" ANY") == std::string::npos, "an ANY in the name: '%s'", text(s2, P_PRESET).c_str());
         CHECK(text(s2, P_PRESET) != name, "a second preset '%s'", text(s2, P_PRESET).c_str());
         s2->setP(s2, P_PRESET_PREV, 1.0f); settle();
         CHECK(text(s2, P_PRESET) == name && text(s2, P_DECADE) == dec && text(s2, P_SOURCE) == "YOUTUBE" && s2->getP(s2, P_CHOKE) < 0.5f && text(s2, P_GENRE) == g,

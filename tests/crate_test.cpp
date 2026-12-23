@@ -48,6 +48,20 @@ int main()
         ro.setPath("/proc/nowhere/crate.txt");
         CHECK(!ro.add(rec("https://x/1", "t", false)) && ro.records().empty(), "a failed write should change nothing");
     }
+    {   // the crate follows edits, not an old project
+        cd::CrateFollow w;
+        cd::Recipe none = rec("https://x/1", "t", false).r, mine = rec("https://x/1", "t", true).r, old = mine, other = rec("https://x/2", "t", true).r;
+        old.cuts[3].start += 2;
+        CHECK(w.moved(mine, none), "first pads of a starred record");
+        CHECK(!w.moved(mine, mine), "nothing moved");
+        cd::Recipe e = mine; e.cuts[0].beats = 4;
+        CHECK(w.moved(e, mine), "an edit");
+        w.opened(old);
+        CHECK(!w.moved(old, e) && !w.moved(old, e), "opening an old project is not an edit");
+        cd::Recipe f2 = old; f2.cuts[1].start += 1;
+        CHECK(w.moved(f2, e), "an edit after opening it");
+        CHECK(!w.moved(other, mine) && !w.moved(other, mine), "another record's pads arriving");
+    }
     {
         cd::PresetBook a, b;
         a.setPath(g); b.setPath(g);
