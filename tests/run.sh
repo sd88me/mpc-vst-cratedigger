@@ -1,37 +1,46 @@
 #!/usr/bin/env bash
-# Offline x86 test under ASan/UBSan (no device): the SDK front end + the real core, driven by tests/host_test.cpp. Must print OK.
+# Offline x86 tests under ASan/UBSan (no device): the SDK front end + the real core (tests/host_test.cpp) and the parts on their own.
+# The suites do not depend on each other: they are compiled and run side by side (JOBS at a time). Prints one OK per suite, 11 in all; a suite
+# that fails prints its output, and the exit code is not 0.
+#   tests/run.sh             all of them
+#   tests/run.sh host crate  only these
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${MPC_SDK:-$HOME/mpc-plugin-builder-sdk}"
 python3 tools/gen_sdk_params.py >/dev/null
-python3 tests/library_scan_test.py
+SUITES="${*:-scan host modes token end analysis export session pad_player crate library}"
 docker image inspect crate-sdk-x64 >/dev/null 2>&1 || docker build -q -t crate-sdk-x64 --build-arg BASE=gcc:12 scripts >/dev/null
-mkdir -p build/test
-rm -rf build/test/docs && mkdir -p build/test/docs
-docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/b -v "$SDK":/sdk:ro -w /b crate-sdk-x64 bash -euc '
-  S="-fsanitize=address,undefined -O1 -g"
-  gcc $S -std=gnu11 -DYT_POSIX_SPAWN -Isrc/include -Isrc/dsp -c src/dsp/yt_stream_plugin.c -o build/test/core.o
-  g++ $S -std=c++17 -DCD_TEST -I/sdk/framework -Isrc -Isrc/include -Isrc/dsp -Isrc/sdk -c src/sdk/CrateDiggerPlugin.cpp -o build/test/plugin.o
-  g++ $S -std=c++17 -Isrc -Isrc/sdk -c tests/host_test.cpp -o build/test/host_test.o
-  for f in analysis export session pad_player spawn_io crate library; do g++ $S -std=c++17 -c src/sample/$f.cpp -o build/test/s_$f.o; done
-  g++ $S -o build/test/ctest build/test/core.o build/test/plugin.o build/test/host_test.o build/test/s_*.o -ldl -lpthread -lm
-  ./build/test/ctest
-  g++ $S -std=c++17 -Wall -Wextra -Isrc/sdk tests/engine_modes_test.cpp -o build/test/modes_test
-  ./build/test/modes_test
-  gcc $S -std=gnu11 -DYT_POSIX_SPAWN -Isrc/include -Isrc/dsp tests/token_env_test.c -o build/test/token_test -ldl -lpthread -lm
-  ./build/test/token_test
-  gcc $S -std=gnu11 -DYT_POSIX_SPAWN -Isrc/include -Isrc/dsp tests/stream_end_test.c -o build/test/end_test -ldl -lpthread -lm
-  ./build/test/end_test
-  g++ $S -std=c++17 -Wall -Wextra tests/analysis_test.cpp src/sample/analysis.cpp -o build/test/analysis_test
-  ./build/test/analysis_test
-  mkdir -p build/test/export
-  g++ $S -std=c++17 -Wall -Wextra tests/export_test.cpp src/sample/export.cpp -o build/test/export_test
-  ./build/test/export_test build/test/export
-  g++ $S -std=c++17 -Wall -Wextra tests/session_test.cpp src/sample/session.cpp src/sample/analysis.cpp src/sample/export.cpp -o build/test/session_test -lpthread
-  rm -rf build/test/session_export && ./build/test/session_test | tail -n 1
-  g++ $S -std=c++17 -Wall -Wextra tests/pad_player_test.cpp src/sample/pad_player.cpp src/sample/session.cpp src/sample/analysis.cpp src/sample/export.cpp -o build/test/pad_player_test -lpthread
-  ./build/test/pad_player_test
-  g++ $S -std=c++17 -Wall -Wextra tests/crate_test.cpp src/sample/crate.cpp src/sample/session.cpp src/sample/analysis.cpp src/sample/export.cpp -o build/test/crate_test -lpthread
-  ./build/test/crate_test
-  g++ $S -std=c++17 -Wall -Wextra -Wno-unused-variable tests/library_test.cpp src/sample/library.cpp src/sample/crate.cpp src/sample/session.cpp src/sample/analysis.cpp src/sample/export.cpp -o build/test/library_test -lpthread
-  ./build/test/library_test' 2>&1 | tail -${TAIL:-60}
+rm -rf build/test/docs build/test/session_export build/test/log
+mkdir -p build/test/docs build/test/export build/test/log
+JOBS="${JOBS:-$(( $(nproc) > 2 ? $(nproc) - 1 : 1 ))}"
+status=0
+case " $SUITES " in *" scan "*) python3 tests/library_scan_test.py || status=1 ;; esac
+REST=$(echo " $SUITES " | sed "s/ scan / /")
+[ -z "${REST// /}" ] || docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/b -v "$SDK":/sdk:ro -w /b -e JOBS="$JOBS" crate-sdk-x64 bash -euc '
+  cat > build/test/Makefile <<"M"
+S = -fsanitize=address,undefined -O1 -g
+T = build/test
+SAMPLE = analysis export session pad_player spawn_io crate library
+OBJ = $(SAMPLE:%=$(T)/s_%.o)
+CXX17 = g++ $(S) -std=c++17
+CORE = gcc $(S) -std=gnu11 -DYT_POSIX_SPAWN -Isrc/include -Isrc/dsp
+# every run compiles afresh, as before: nothing here looks at dates
+.PHONY: $(MAKECMDGOALS) FORCE
+$(T)/core.o: FORCE ; $(CORE) -c src/dsp/yt_stream_plugin.c -o $@
+$(T)/plugin.o: FORCE ; $(CXX17) -DCD_TEST -I/sdk/framework -Isrc -Isrc/include -Isrc/dsp -Isrc/sdk -c src/sdk/CrateDiggerPlugin.cpp -o $@
+$(T)/host_test.o: FORCE ; $(CXX17) -Isrc -Isrc/sdk -c tests/host_test.cpp -o $@
+$(T)/s_%.o: FORCE ; $(CXX17) -Wall -Wextra -Wno-unused-variable -c src/sample/$*.cpp -o $@
+$(T)/t_%.o: FORCE ; $(CXX17) -Wall -Wextra -c tests/$*_test.cpp -o $@
+host: $(T)/core.o $(T)/plugin.o $(T)/host_test.o $(OBJ) ; $(CXX17) -o $(T)/ctest $^ -ldl -lpthread -lm && ./$(T)/ctest
+modes: ; $(CXX17) -Wall -Wextra -Isrc/sdk tests/engine_modes_test.cpp -o $(T)/modes_test && ./$(T)/modes_test
+token: ; $(CORE) tests/token_env_test.c -o $(T)/token_test -ldl -lpthread -lm && ./$(T)/token_test
+end: ; $(CORE) tests/stream_end_test.c -o $(T)/end_test -ldl -lpthread -lm && ./$(T)/end_test
+export: $(T)/t_export.o $(OBJ) ; $(CXX17) -o $(T)/export_test $^ -lpthread && ./$(T)/export_test $(T)/export
+analysis session pad_player crate library: %: $(T)/t_%.o $(OBJ) ; $(CXX17) -o $(T)/$@_test $^ -lpthread && ./$(T)/$@_test
+FORCE:
+M
+  bad=0
+  make -s -k -j"$JOBS" -Otarget -f build/test/Makefile "$@" > build/test/log/all.txt 2>&1 || bad=1
+  cat build/test/log/all.txt
+  exit $bad' _ $REST 2>&1 | tail -${TAIL:-90} || status=1
+exit $status

@@ -89,6 +89,10 @@ public:
     void dig(const std::string &url, const std::string &title, const std::string &source_note);
     void restore(const Recipe &r);                 // the same as dig, but the pads go where the recipe says
     Recipe recipe() const;                         // the record and its pads now; what was asked for while it is fetched, or if that failed
+    // the record that will probably be dug next ("" for none): fetched and analysed ahead on a thread of its own, at low priority, while no dig
+    // runs, so that its dig only has to cut. Say it as often as you like. One record is kept ready.
+    void prepare(const std::string &url);
+    bool prepared(const std::string &url) const;
     void cancel();
 
     State state() const { return (State)state_.load(); }
@@ -117,6 +121,7 @@ private:
     void queue(const Job &j);   // an edit: dropped when the pad number is out of range
     void run();
     void doDig(const Job &j);
+    void prepRun();
     void cutPad(int i);                            // under no lock: reads pads_ / analysis_ through copies
     void doExport(const Job &j);
     int beatIndexAt(double t) const;
@@ -129,6 +134,15 @@ private:
     std::condition_variable cv_;
     std::vector<Job> jobs_;
     std::thread th_;
+    struct Prepared { std::string url, file, title; Analysis a; };
+    mutable std::mutex pm_;                        // the four below; never held together with m_
+    std::condition_variable pcv_;
+    std::string prepWant_, prepBusy_, prepFailed_;
+    Prepared prep_;
+    bool prepHold_ = false;                        // a dig runs: nothing new is started
+    std::atomic<bool> prepCancel_{false};
+    std::atomic<int> prepProgress_{0};
+    std::thread prepTh_;
     std::atomic<bool> quit_{false}, cancel_{false};
     std::atomic<int> state_{IDLE}, progress_{0};
     std::string status_;

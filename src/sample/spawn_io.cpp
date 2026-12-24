@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -87,7 +88,7 @@ std::string cached(const std::string &dir, const std::string &base)
     return hit;
 }
 
-// keeps the newest `keep` records, and drops any part file
+// keeps the newest `keep` records, and drops part files a stopped fetch left (not one that is being written: two fetches can run)
 void prune(const std::string &dir, int keep)
 {
     DIR *d = opendir(dir.c_str());
@@ -100,7 +101,7 @@ void prune(const std::string &dir, int keep)
         struct stat sb;
         const std::string p = dir + "/" + n;
         if (stat(p.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) continue;
-        if (n.find(".part.") != std::string::npos) { std::remove(p.c_str()); continue; }
+        if (n.find(".part.") != std::string::npos) { if (std::time(nullptr) - sb.st_mtime > 600) std::remove(p.c_str()); continue; }
         files.push_back({sb.st_mtime, p});
     }
     closedir(d);

@@ -10,6 +10,10 @@
 #include <ctime>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#endif
 
 namespace cd {
 
@@ -139,14 +143,18 @@ static bool cut_audio(const SessionIO &io, const std::string &file, double t0, d
 }
 
 // ---- SampleSession ----------------------------------------------------------------------------------------------------------------
-SampleSession::SampleSession(PadBank &bank) : bank_(bank) { th_ = std::thread(&SampleSession::run, this); }
+SampleSession::SampleSession(PadBank &bank) : bank_(bank) { th_ = std::thread(&SampleSession::run, this); prepTh_ = std::thread(&SampleSession::prepRun, this); }
 
 SampleSession::~SampleSession()
 {
     quit_.store(true);
     cancel_.store(true);
+    prepCancel_.store(true);
     cv_.notify_all();
+    { std::lock_guard<std::mutex> lk(pm_); }
+    pcv_.notify_all();
     if (th_.joinable()) th_.join();
+    if (prepTh_.joinable()) prepTh_.join();
 }
 
 void SampleSession::setIO(const SessionIO &io) { std::lock_guard<std::mutex> lk(m_); io_ = io; }
@@ -363,8 +371,84 @@ int SampleSession::beatIndexAt(double t) const   // under m_
     return std::max(0, std::min((int)b.size() - 2, k));
 }
 
+// The local file of a record: fetched, or already on a drive. "" with why when there is none (cancel: why is empty).
+static std::string get_file(const SessionIO &io, const std::string &url, std::string &title, std::string &why, const std::function<void(int)> &progress,
+                            const std::atomic<bool> &cancel)
+{
+    why.clear();
+    if (!url.empty() && url[0] == '/') return url;
+    if (url.compare(0, 8, "file:///") == 0)
+    {
+        const std::string file = url_path(url);
+        if (file.empty() || access(file.c_str(), R_OK) != 0) { why = "FILE NOT FOUND - IS ITS DRIVE IN?"; return ""; }
+        return file;
+    }
+    if (!io.fetch) { why = "NO FETCHER"; return ""; }
+    std::string err;
+    const std::string file = io.fetch(url, title, err, progress, cancel);
+    if (cancel.load()) return "";
+    if (file.empty()) why = "FETCH FAILED: " + err;
+    return file;
+}
+
+void SampleSession::prepare(const std::string &url)
+{
+    std::lock_guard<std::mutex> lk(pm_);
+    if (url == prepWant_) return;
+    prepWant_ = url;
+    prepFailed_.clear();
+    if (!prepBusy_.empty() && prepBusy_ != url) prepCancel_.store(true);
+    pcv_.notify_all();
+}
+
+bool SampleSession::prepared(const std::string &url) const { std::lock_guard<std::mutex> lk(pm_); return !url.empty() && prep_.url == url; }
+
+void SampleSession::prepRun()
+{
+#ifdef __linux__
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);   // this thread, and the fetch and ffmpeg it starts: after everything else
+#endif
+    for (;;)
+    {
+        std::string url;
+        {
+            std::unique_lock<std::mutex> lk(pm_);
+            pcv_.wait(lk, [&] { return quit_.load() || (!prepHold_ && !prepWant_.empty() && prepWant_ != prep_.url && prepWant_ != prepFailed_); });
+            if (quit_.load()) return;
+            url = prepBusy_ = prepWant_;
+            prepCancel_.store(false);
+            prepProgress_.store(0);
+        }
+        SessionIO io;
+        { std::lock_guard<std::mutex> lk(m_); io = io_; }
+        Prepared p;
+        std::string why, err;
+        bool ok = false;
+        const std::string file = get_file(io, url, p.title, why, [&](int v) { prepProgress_.store(v); }, prepCancel_);
+        std::vector<float> mono;
+        if (!file.empty() && !prepCancel_.load() && io.decode && io.decode(file, 0, 0, 11025, 1, mono, err) && !prepCancel_.load())
+        {
+            p.a = analyze(mono.data(), mono.size(), 11025.0);
+            p.url = url;
+            p.file = file;
+            ok = true;
+        }
+        std::lock_guard<std::mutex> lk(pm_);
+        if (ok) prep_ = std::move(p);
+        else if (!prepCancel_.load()) prepFailed_ = url;     // once is enough: its own dig says what is wrong
+        prepBusy_.clear();
+        pcv_.notify_all();
+    }
+}
+
 void SampleSession::doDig(const Job &j)
 {
+    struct Hold
+    {
+        SampleSession &s;
+        explicit Hold(SampleSession &x) : s(x) { std::lock_guard<std::mutex> lk(s.pm_); s.prepHold_ = true; }
+        ~Hold() { { std::lock_guard<std::mutex> lk(s.pm_); s.prepHold_ = false; } s.pcv_.notify_all(); }
+    } hold(*this);
     SessionIO io;
     PadOptions o;
     {
@@ -383,28 +467,45 @@ void SampleSession::doDig(const Job &j)
     state_.store(FETCHING);
     progress_.store(0);
     std::string file, title = j.b, err;
-    if (!j.a.empty() && j.a[0] == '/') file = j.a;   // a file on a drive: nothing to fetch
-    else if (j.a.compare(0, 8, "file:///") == 0)
-    {
-        file = url_path(j.a);
-        if (file.empty() || access(file.c_str(), R_OK) != 0) { fail("FILE NOT FOUND - IS ITS DRIVE IN?"); return; }
+    Analysis a;
+    bool have = false;
+    {   // prepared ahead, or being prepared right now: wait for that rather than start again. Another one gives way.
+        std::unique_lock<std::mutex> lk(pm_);
+        if (prepWant_ == j.a) prepWant_.clear();       // it is here now: not to be made ready once more
+        if (!prepBusy_.empty() && prepBusy_ != j.a) prepCancel_.store(true);
+        while (prepBusy_ == j.a && !j.a.empty() && !cancel_.load())
+        {
+            const int v = prepProgress_.load();
+            progress_.store(v);
+            lk.unlock();
+            setStatus(v > 0 && v < 100 ? "FETCHING " + std::to_string(v) + "%" : "LISTENING FOR THE BEAT");
+            lk.lock();
+            pcv_.wait_for(lk, std::chrono::milliseconds(100));
+        }
+        if (prep_.url == j.a && !j.a.empty() && !cancel_.load())
+        {
+            file = prep_.file;
+            if (title.empty()) title = prep_.title;
+            a = std::move(prep_.a);
+            prep_ = Prepared();
+            have = access(file.c_str(), R_OK) == 0 || j.a.compare(0, 4, "http") == 0;
+        }
     }
-    else
+    if (cancel_.load()) { state_.store(IDLE); setStatus(""); return; }
+    if (!have)
     {
         setStatus("FETCHING THE RECORD");
-        if (!io.fetch) { fail("NO FETCHER"); return; }
-        file = io.fetch(j.a, title, err, [&](int p) { progress_.store(p); setStatus("FETCHING " + std::to_string(p) + "%"); }, cancel_);
+        std::string why;
+        file = get_file(io, j.a, title, why, [&](int p) { progress_.store(p); setStatus("FETCHING " + std::to_string(p) + "%"); }, cancel_);
         if (cancel_.load()) { state_.store(IDLE); setStatus(""); return; }
-        if (file.empty()) { fail("FETCH FAILED: " + err); return; }
+        if (file.empty()) { fail(why); return; }
+        state_.store(ANALYSING);
+        setStatus("LISTENING FOR THE BEAT");
+        std::vector<float> mono;
+        if (!io.decode || !io.decode(file, 0, 0, 11025, 1, mono, err)) { fail("DECODE FAILED: " + err); return; }
+        if (cancel_.load()) { state_.store(IDLE); setStatus(""); return; }
+        a = analyze(mono.data(), mono.size(), 11025.0);
     }
-    state_.store(ANALYSING);
-    setStatus("LISTENING FOR THE BEAT");
-    std::vector<float> mono;
-    if (!io.decode || !io.decode(file, 0, 0, 11025, 1, mono, err)) { fail("DECODE FAILED: " + err); return; }
-    if (cancel_.load()) { state_.store(IDLE); setStatus(""); return; }
-    Analysis a = analyze(mono.data(), mono.size(), 11025.0);
-    mono.clear();
-    mono.shrink_to_fit();
     std::vector<Pad> pads = pick_pads(a, o);
     if (pads.size() != NPADS) { fail(a.bars.empty() ? "NO BEAT FOUND IN THIS RECORD" : "TOO SHORT TO SAMPLE"); return; }
     {

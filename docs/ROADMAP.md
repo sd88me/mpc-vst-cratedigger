@@ -116,7 +116,9 @@ Status, 2026-12-22 (beta on the Live III, not released):
   fourth source) and dig presets on FILTERS (filters, source and SAMPLE switches; presets.txt next to it). Both are shared by every project.
 - Working on the Live III since 2026-12-23: the presets saved on FILTERS in the MPC's own PRESET menu (64 slots, fixed when the plugin loads; the MPC
   sets the preset before the project's state, so the project's settings win), and FIND regrouped as SOURCES in both looks (tools/sources.py).
-- Next: factory presets, background chopping, keep-pitch sync, platter scratching.
+- Built and tested offline, not on a device: 28 factory dig presets (src/sample/factory_presets.h), after the user's own on FILTERS and in the PRESET
+  menu; background chopping (with AUTO CHOP on, the next row is fetched and analysed while this one plays; SAMPLE says "READY, NEXT TOO").
+- Next: keep-pitch sync, platter scratching.
 - H: the sampler look is Blender art on every tab. The deck look is the drawn art (the user chose it over the Blender turntable); only its SAMPLE pads are Blender. Before that its crate and consoles stayed as
   they were by choice. The SD88ME mark and sigil are on both looks.
 - Limit: the MPC tells a plugin when a screen button is pressed but not when it is let go, so HOLD and LOOP on a screen pad are tap to

@@ -163,6 +163,49 @@ int main()
             CHECK(t.recipe().text() == r1.text(), "the recipe changed over a restore");
         }
 
+        // the next record made ready while this one is played: its dig fetches and decodes nothing again but the pads' own audio
+        {
+            cd::PadBank bank3;
+            cd::SessionIO io3 = io;
+            std::atomic<int> fetches{0}, whole{0}, slow{5}, cancelled{0};
+            io3.fetch = [&](const std::string &url, std::string &title, std::string &err, const std::function<void(int)> &progress, const std::atomic<bool> &cancel) {
+                ++fetches;
+                for (int i = 0; i < slow.load(); ++i) { progress(i * 100 / slow.load()); if (cancel.load()) { ++cancelled; return std::string(); } std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+                return io.fetch(url, title, err, progress, cancel);
+            };
+            io3.decode = [&](const std::string &file, double start, double len, int sr, int ch, std::vector<float> &o, std::string &err) { if (sr == 11025) ++whole; return io.decode(file, start, len, sr, ch, o, err); };
+            cd::SampleSession t(bank3);
+            t.setIO(io3);
+            auto ready = [&](const char *u) { return t.ready() && t.recipe().url == u && t.recipe().cuts.size() == 8; };
+            t.dig("https://a", "A", "");
+            CHECK(wait_for([&] { return ready("https://a"); }), "the first record");
+            for (int i = 0; i < 5; ++i) t.prepare("https://b");
+            CHECK(wait_for([&] { return t.prepared("https://b"); }) && ready("https://a") && fetches == 2 && whole == 2, "made ready: %d fetches, %d decodes", fetches.load(), whole.load());
+            t.nudge(0, 1);                                      // the pads of the one that plays can still be edited
+            t.dig("https://b", "B", "");
+            CHECK(wait_for([&] { return ready("https://b"); }) && fetches == 2 && whole == 2, "a prepared dig: %d fetches, %d decodes", fetches.load(), whole.load());
+            const std::string pb = t.recipe().text();
+            cd::SampleSession fresh(bank);                      // the same pads as without preparing
+            fresh.setIO(io);
+            fresh.dig("https://b", "B", "");
+            CHECK(wait_for([&] { return fresh.ready() && fresh.recipe().cuts.size() == 8; }) && fresh.recipe().text() == pb, "a prepared record's pads differ");
+            slow = 60;                                          // dug while it is being fetched: waits for that fetch
+            t.prepare("https://c");
+            CHECK(wait_for([&] { return fetches == 3; }), "c is not being fetched");
+            t.dig("https://c", "C", "");
+            CHECK(wait_for([&] { return ready("https://c"); }) && fetches == 3 && whole == 3, "dug half way: %d fetches, %d decodes", fetches.load(), whole.load());
+            t.prepare("https://d");                             // another one is picked: the one being made ready gives way
+            CHECK(wait_for([&] { return fetches == 4; }), "d is not being fetched");
+            slow = 5;
+            t.dig("https://e", "E", "");
+            CHECK(wait_for([&] { return ready("https://e"); }) && cancelled == 1, "another record: %d cancelled", cancelled.load());
+            CHECK(wait_for([&] { return t.prepared("https://d"); }), "d was not taken up again");
+            t.prepare("");
+            slow = 60;                                          // and closing in the middle of one does not hang
+            t.prepare("https://f");
+            CHECK(wait_for([&] { return fetches == 7; }), "f: %d", fetches.load());
+        }
+
         // a failed fetch says why; a cancelled dig goes quiet
         failFetch = true;
         s.dig("https://www.youtube.com/watch?v=gone", "", "");

@@ -149,6 +149,7 @@ struct Engine {
     cd::Recipe recall;                    /* a loaded project's pads, until the worker hands them to the session */
     std::string no_auto;                  /* the record on the deck when they came: AUTO CHOP must not replace them with its pads */
     cd::Record now;                       /* the record last put on the deck, from a search or from the crate */
+    std::string next_url;                 /* the record being made ready while this one plays (prepareNext) */
     bool crate_play = false;              /* it came from the crate: its pads come back, AUTO CHOP or not */
     /* MY CRATE and the dig presets (sample/crate.h): copies of what the library thread last read, and what it is asked to write */
     std::vector<cd::Record> crate;
@@ -704,7 +705,10 @@ static std::string sample_status_text(Plugin *p) {
     if (p->learning) return "LEARN: HIT THE PAD FOR PAD " + std::to_string(p->pad_sel + 1);
     if (!p->session) return "PREPARING ENGINE";
     const std::string s = p->session->status();
-    if (!s.empty()) return clip(s, 46);
+    if (!s.empty()) {
+        const bool next = p->session->ready() && p->session->prepared(p->next_url) && s.size() > 5 && s.compare(s.size() - 5, 5, "READY") == 0;
+        return clip(next ? s + ", NEXT TOO" : s, 46);
+    }
     return on_deck(p) ? "TAP CHOP TO MAKE PADS" : "PLAY A RECORD TO CHOP IT";
 }
 static std::string sel_text(Plugin *p) {
@@ -1666,6 +1670,21 @@ private:
         session_->dig(e_.now.r.url, title, note);
     }
 
+    // With AUTO CHOP on, the record after this one is fetched and analysed while this one plays. Under lock.
+    void prepareNext()
+    {
+        if (!session_ || !e_.core) return;
+        if (!e_.auto_dig) { e_.next_url.clear(); session_->prepare(""); return; }
+        if (!on_deck(&e_) || !session_->ready() || session_->recipe().url != e_.now.r.url) return;   // this one first
+        const int i = current_result(&e_);
+        if (i < 0) return;                       // other rows on show now: what was asked for stands
+        const std::string next = i + 1 < result_count(&e_) ? result_at(&e_, i + 1).r.url : std::string();
+        if (next != e_.next_url) LOG("next: %s\n", next.c_str());
+        e_.next_url = next;
+        session_->prepare(next);
+    }
+    unsigned prepTick_ = 0;
+
     // the SAMPLE tab's settings to the pad player, and a learned note back to the state. Worker thread.
     void syncPads()
     {
@@ -1699,6 +1718,7 @@ private:
             e_.recall = cd::Recipe();
         }
         if (e_.auto_dig || e_.crate_play) digCurrent(false);
+        if (++prepTick_ % 10 == 0) prepareNext();
         e_.crate_play = false;
     }
     unsigned lh_ = 0, lon_ = 0, loff_ = 0, lad_ = 0;
