@@ -134,8 +134,9 @@ pads. To confirm on a device: the `.xpm` format the MPC accepts, and which notes
 (stock chromatic layout vs. mpc-vst-plugins' 16-pad drum layout patch).
 
 Say so wherever AUTO CHOP is described (README, catalog text, video): its FULL MIX pad is picked for 3.11's Auto Sample Kit (a sample with drums, bass and
-melody becomes a drum kit) and its MELODIC pad for Pitch to MIDI; the export is a drum program of all 8. Still to try on a device: Auto Sample Kit on an
-exported FULL MIX, and Pitch to MIDI on a MELODIC.
+melody becomes a drum kit) and its MELODIC pad for Pitch to MIDI; the export is a drum program of all 8. Tried on the Live III 2026-12-24 with one
+record: the exported .xpm loads (LOAD TO NEW TRACK) with its tempo; Auto Sample Kit made 12 pads of kicks, snares, hats, bass and notes from the FULL MIX in
+about a minute; Pitch to MIDI (Polyphonic) wrote bass and melody notes from the MELODIC in about 10 s.
 
 Build order: A, C, B, D, E, then F and G alongside.
 

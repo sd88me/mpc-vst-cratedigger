@@ -450,7 +450,7 @@
   {
    "take": "H",
    "from": 0.3,
-   "to": 5.2,
+   "to": 5.0,
    "head": "EXPORT",
    "text": "8 WAV files and a drum group, ready to load on your pads",
    "cam": [
@@ -466,6 +466,49 @@
      "ease": 1.6
     }
    ]
+  },
+  {
+   "take": "K1",
+   "from": 0.7,
+   "to": 7.3,
+   "head": "AUTO SAMPLE KIT",
+   "text": "MPC 3.11 turns your FULL MIX chop into a playable drum kit",
+   "view": "screen",
+   "fade": 0.7
+  },
+  {
+   "take": "K3",
+   "from": 0.6,
+   "to": 10.95,
+   "head": "AUTO SAMPLE KIT",
+   "text": "Kicks, snares, hats, bass and notes, all from one chop",
+   "view": [
+    542,
+    294,
+    850
+   ],
+   "sound": true,
+   "fade": 0.7
+  },
+  {
+   "take": "K4",
+   "from": 0.2,
+   "to": 4.2,
+   "head": "PITCH TO MIDI",
+   "text": "MPC 3.11 turns your MELODIC chop into notes for any synth",
+   "view": "screen",
+   "fade": 0.7
+  },
+  {
+   "take": "K5",
+   "from": 0.7,
+   "to": 6.4,
+   "head": "PITCH TO MIDI",
+   "text": "MPC 3.11 turns your MELODIC chop into notes for any synth",
+   "view": "screen",
+   "sound": true,
+   "gain": 2.2,
+   "fade": 0.7
   },
   {
    "card": "CRATE DIGGER",
