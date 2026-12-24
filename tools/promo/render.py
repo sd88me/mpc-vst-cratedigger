@@ -1,79 +1,130 @@
 #!/usr/bin/env python3
-"""Turn a take (record.py + plates.py) into video, frame by frame: panel, screen, click marks, camera moves.
-  render.py <take folder> <out.mp4> [--fps 60] [--size 1920x1080] [--cam cam.json] [--from s] [--to s] [--still s out.png]
-cam.json: [{"t": 0, "view": "panel"}, {"t": 4, "view": "screen", "ease": 0.8}, {"t": 9, "view": [x, y, w]}]; a view is the panel, the screen, or a box
-in panel units (centre x, centre y, width). ffmpeg: $FFMPEG or the PATH."""
-import argparse, bisect, json, math, os, shutil, subprocess, sys
-import multiprocessing
-from PIL import Image, ImageDraw
-a = argparse.ArgumentParser(); a.add_argument("take"); a.add_argument("out"); a.add_argument("--fps", type=int, default=60); a.add_argument("--size", default="1920x1080")
-a.add_argument("--cam"); a.add_argument("--from", dest="t0", type=float, default=0); a.add_argument("--to", type=float); a.add_argument("--still", type=float); a.add_argument("--jobs", type=int, default=5)
-A = a.parse_args(); W, H = map(int, A.size.split("x"))
-D = json.load(open(A.take + "/take.json")); P = json.load(open(A.take + "/plates.json")); S = P["scale"]; PW, PH = P["size"]; SX, SY, SW, SH = P["screen"]
-BG = (14, 14, 14); COL = {"screen": (47, 216, 255), "hand": (125, 255, 106)}; LIFE = 0.45
-cam = json.load(open(A.cam)) if A.cam else [{"t": 0, "view": "panel"}]
-def view(v):
-    pw, ph = PW / S, PH / S
-    if v == "panel": return (pw / 2, ph / 2, max(pw, ph * W / H) * 1.02)
-    if v == "screen": return (SX + SW / 2, SY + SH / 2, max(SW, SH * W / H) * 1.04)
-    return tuple(v)
-def camera(t):
-    c = view(cam[0]["view"])
-    for k in cam[1:]:
-        if t < k["t"]: break
-        u = min(1, (t - k["t"]) / k.get("ease", 0.8)); u = u * u * (3 - 2 * u); v = view(k["view"])
-        w = math.exp(math.log(c[2]) * (1 - u) + math.log(v[2]) * u)
-        f = (c[2] - w) / (c[2] - v[2]) if abs(c[2] - v[2]) > 1e-6 else u          # the centre follows the zoom, so the target does not swing
-        c = (c[0] + (v[0] - c[0]) * f, c[1] + (v[1] - c[1]) * f, w)
-    return c
-marks = []; last = {}
-for e in D["events"]:
-    if "tap" in e or "move" in e:
-        x, y = e.get("tap") or e["move"]; marks.append((e["t"], SX + x / 1280 * SW, SY + y / 800 * SH, "screen"))
-    else:
-        if "btn" in e: n = e["btn"]
-        else:
-            st, d1, d2 = e["input"]; kind, ch = st >> 4, (st & 15) + 1
-            n = P["names"].get("%s:%d:%d" % ("note" if kind in (8, 9) else "cc", ch, d1)) if (kind == 9 and d2) or kind == 11 else None
-        if n not in P["points"] or e["t"] - last.get(n, -9) < 0.06: continue       # our own press comes back as an input event: one mark
-        last[n] = e["t"]; marks.append((e["t"], *P["points"][n], "hand"))
-ft = [f[0] for f in D["frames"]]; pt = [p[0] for p in P["index"]]
+"""Turn takes (record.py + plates.py) into video, frame by frame: panel, screen, click marks, camera moves, captions, title cards, sound.
+  render.py <film.json> <out.mp4> [--fps 60] [--from s] [--to s] [--still s out.png]
+film.json: {"takes": "folder with the take folders", "bed": "loop.wav", "bed_gain": 0.5, "shots": [...]}. A shot is
+  {"take": "A", "from": 1, "to": 5, "head": "FILTERS", "text": "one line", "view": "plugin", "cam": [{"t": 3, "view": "panel", "ease": 0.8}], "sound": true}
+(t in the take's seconds; sound: the take's own, otherwise the bed) or a card, {"card": "TITLE", "text": "line", "small": "line", "dur": 3, "take": "A", "at": 20}
+(that moment of the take, dimmed, behind the words). Views: panel, plugin, screen, {"zoom": [x, y, width]} in the MPC's pixels, or
+[centre x, centre y, width] in panel units. ffmpeg: $FFMPEG or the PATH."""
+import argparse, bisect, json, math, multiprocessing, os, shutil, subprocess, sys, wave
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import numpy as np
+a = argparse.ArgumentParser(); a.add_argument("film"); a.add_argument("out"); a.add_argument("--fps", type=int, default=60)
+a.add_argument("--from", dest="t0", type=float, default=0); a.add_argument("--to", type=float); a.add_argument("--still", type=float); a.add_argument("--jobs", type=int, default=6)
+A = a.parse_args(); W, H, BAR = 1920, 1080, 132; PH = H - BAR            # the picture is above the caption bar
+F = json.load(open(A.film)); ROOT = F["takes"]; RATE = 44100
+BG = (13, 12, 11); COL = {"screen": (47, 216, 255), "hand": (125, 255, 106)}; LIFE = 0.45; LAG = 0.09   # the MPC answers a press about this much later
+AMBER, CREAM, DIM = (255, 172, 62), (240, 230, 210), (168, 156, 136)
+FONTS = [os.environ.get("PROMO_FONTS", "")] + [os.path.expanduser(p) for p in ("~/mpc-vst-dx7/fonts", "~/mpc-vst-airwin2rack/tools/art/fonts")]     # Titillium Web, the MPC's own
+def font(size, w="Bold"):
+    return ImageFont.truetype(next(p for p in ("%s/TitilliumWeb-%s.ttf" % (d, k) for k in (w, "SemiBold", "Bold") for d in FONTS) if os.path.exists(p)), size)
 cache = {}
-def img(path, size=None):
+def img(path):
     if path not in cache:
-        if len(cache) > 6: cache.pop(next(iter(cache)))
+        if len(cache) > 8: cache.pop(next(iter(cache)))
         cache[path] = Image.open(path).convert("RGB")
     return cache[path]
 def put(out, src, x0, y0, x1, y1):             # src over the box x0..y1 of the output, in fractions of a pixel
-    X0, Y0, X1, Y1 = max(0, math.ceil(x0)), max(0, math.ceil(y0)), min(W, math.floor(x1)), min(H, math.floor(y1))
+    X0, Y0, X1, Y1 = max(0, math.ceil(x0)), max(0, math.ceil(y0)), min(out.width, math.floor(x1)), min(out.height, math.floor(y1))
     if X1 <= X0 or Y1 <= Y0: return
     kx, ky = src.width / (x1 - x0), src.height / (y1 - y0)
     out.paste(src.resize((X1 - X0, Y1 - Y0), Image.LANCZOS if kx < 1.0 else Image.BICUBIC, box=((X0 - x0) * kx, (Y0 - y0) * ky, min(src.width, (X1 - x0) * kx), min(src.height, (Y1 - y0) * ky))), (X0, Y0))
-def frame(t):
-    cx, cy, vw = camera(t); k = W / vw; ox, oy = W / 2 - cx * k, H / 2 - cy * k
-    key = (round(cx, 4), round(cy, 4), round(vw, 4), max(0, bisect.bisect_right(ft, t) - 1), P["index"][max(0, bisect.bisect_right(pt, t) - 1)][1])
-    if cache.get("key") != key:
-        o = Image.new("RGB", (W, H), BG)
-        put(o, img("%s/plates/%d.png" % (A.take, key[4])), ox, oy, ox + PW / S * k, oy + PH / S * k)
-        put(o, img("%s/frames/%06d.jpg" % (A.take, D["frames"][key[3]][1])), ox + SX * k, oy + SY * k, ox + (SX + SW) * k, oy + (SY + SH) * k)
-        cache.pop("key", None); cache.pop("base", None); cache["key"], cache["base"] = key, o
-    o = cache["base"]; live = [m for m in marks if 0 <= t - m[0] < LIFE]
-    if not live: return o
-    o = o.copy(); q = 3
-    for mt, mx, my, kind in live:
-        u = (t - mt) / LIFE; e = 1 - u; r = (10 + 24 * e ** 1.25) * k / 1.75; X, Y = ox + mx * k, oy + my * k; b = int(r + 8)
-        l = Image.new("L", (2 * b * q, 2 * b * q), 0); d = ImageDraw.Draw(l); c = b * q; al = int(255 * min(1, 2.2 * e))
-        d.ellipse((c - r * q, c - r * q, c + r * q, c + r * q), outline=al, width=max(3, int(3.2 * q * k / 1.75))); rd = 5 * k / 1.75 * q * e; d.ellipse((c - rd, c - rd, c + rd, c + rd), fill=al)
-        o.paste(COL[kind], (int(X) - b, int(Y) - b), l.resize((2 * b, 2 * b), Image.LANCZOS))
-    return o
+
+class Take:
+    def __init__(self, name):
+        self.dir = os.path.join(ROOT, name); D = json.load(open(self.dir + "/take.json")); P = json.load(open(self.dir + "/plates.json"))
+        self.D, self.P, self.S = D, P, P["scale"]; self.pw, self.ph = P["size"][0] / self.S, P["size"][1] / self.S; self.scr = P["screen"]
+        self.ft = [f[0] for f in D["frames"]]; self.pt = [p[0] for p in P["index"]]; self.marks = []; self.last = None; last = {}
+        SX, SY, SW, SH = self.scr
+        for e in D["events"]:
+            if "tap" in e or "move" in e:
+                x, y = e.get("tap") or e["move"]; self.marks.append((e["t"] + LAG, SX + x / 1280 * SW, SY + y / 800 * SH, "screen")); continue
+            if "btn" in e: n, t = e["btn"], e["t"] + LAG
+            else:
+                st, d1, d2 = e["input"]; kind, ch = st >> 4, (st & 15) + 1; t = e["t"]
+                n = P["names"].get("%s:%d:%d" % ("note" if kind in (8, 9) else "cc", ch, d1)) if (kind == 9 and d2) or kind == 11 else None
+            if n not in P["points"] or t - last.get(n, -9) < 0.06: continue       # our own press comes back as an input event: one mark
+            last[n] = t; self.marks.append((t, *P["points"][n], "hand"))
+    def view(self, v):
+        SX, SY, SW, SH = self.scr; r = W / PH
+        if v == "panel": return (self.pw / 2, self.ph / 2, max(self.pw, self.ph * r) * 1.015)
+        if v == "screen": return (SX + SW / 2, SY + SH / 2, max(SW, SH * r) * 1.02)
+        if v == "plugin": h = 628 / 800 * SH; return (SX + SW / 2, SY + (110 / 800) * SH + h / 2, max(SW, h * r))
+        if isinstance(v, dict): x, y, w = v["zoom"]; return (SX + x / 1280 * SW, SY + y / 800 * SH, w / 1280 * SW)      # in the MPC's own pixels
+        return tuple(v)
+    def camera(self, shot, t):
+        c = self.view(shot.get("view", "plugin"))
+        for k in shot.get("cam", []):
+            if t < k["t"]: break
+            u = min(1, (t - k["t"]) / k.get("ease", 0.8)); u = u * u * (3 - 2 * u); v = self.view(k["view"])
+            w = math.exp(math.log(c[2]) * (1 - u) + math.log(v[2]) * u)
+            f = (c[2] - w) / (c[2] - v[2]) if abs(c[2] - v[2]) > 1e-6 else u          # the centre follows the zoom, so the target does not swing
+            c = (c[0] + (v[0] - c[0]) * f, c[1] + (v[1] - c[1]) * f, w)
+        return c
+    def picture(self, shot, t):
+        cx, cy, vw = self.camera(shot, t); k = W / vw; ox, oy = W / 2 - cx * k, PH / 2 - cy * k; SX, SY, SW, SH = self.scr
+        key = (cx, cy, vw, max(0, bisect.bisect_right(self.ft, t) - 1), self.P["index"][max(0, bisect.bisect_right(self.pt, t) - 1)][1])
+        if self.last is None or self.last[0] != key:
+            o = Image.new("RGB", (W, PH), BG)
+            if not (ox + SX * k <= 0 and ox + (SX + SW) * k >= W and oy + SY * k <= 0 and oy + (SY + SH) * k >= PH):
+                put(o, img("%s/plates/%d.png" % (self.dir, key[4])), ox, oy, ox + self.pw * k, oy + self.ph * k)
+            put(o, img("%s/frames/%06d.jpg" % (self.dir, self.D["frames"][key[3]][1])), ox + SX * k, oy + SY * k, ox + (SX + SW) * k, oy + (SY + SH) * k)
+            self.last = (key, o)
+        o = self.last[1]; live = [m for m in self.marks if 0 <= t - m[0] < LIFE]
+        if not live: return o
+        o = o.copy(); q = 3; z = min(1.5, max(1.0, k / 1.75))
+        for mt, mx, my, kind in live:
+            e = 1 - (t - mt) / LIFE; r = (12 + 32 * e ** 1.25) * z; X, Y = ox + mx * k, oy + my * k; b = int(r + 8)
+            l = Image.new("L", (2 * b * q, 2 * b * q), 0); d = ImageDraw.Draw(l); c = b * q; al = int(255 * min(1, 2.2 * e))
+            d.ellipse((c - r * q, c - r * q, c + r * q, c + r * q), outline=al, width=int(4 * q * z)); rd = 7 * z * q * e; d.ellipse((c - rd, c - rd, c + rd, c + rd), fill=al)
+            o.paste(COL[kind], (int(X) - b, int(Y) - b), l.resize((2 * b, 2 * b), Image.LANCZOS))
+        return o
+takes = {n: Take(n) for n in {s["take"] for s in F["shots"] if "take" in s}}
+t = 0
+for s in F["shots"]: s["start"] = t; t += s["dur"] if "card" in s else s["to"] - s["from"]; s["end"] = t
+LEN = t
+def mix(c, u): return tuple(int(BG[i] + (c[i] - BG[i]) * u) for i in range(3))
+def spaced(d, x, y, text, f, fill, gap):
+    for ch in text: d.text((x, y), ch, font=f, fill=fill, anchor="ls"); x += d.textlength(ch, font=f) + gap
+    return x - gap
+def width(d, text, f, gap): return sum(d.textlength(c, font=f) + gap for c in text) - gap
+def frame(T):
+    s = next((s for s in F["shots"] if T < s["end"]), F["shots"][-1]); u = T - s["start"]; left = s["end"] - T
+    if "card" in s:
+        key = ("card", s["start"])
+        if key not in cache:
+            p = takes[s["take"]].picture({"view": "plugin"}, s["at"]).resize((W, H)).filter(ImageFilter.GaussianBlur(9)); cache[key] = Image.blend(p, Image.new("RGB", (W, H), BG), 0.74)
+        o = cache[key].copy(); d = ImageDraw.Draw(o, "RGBA"); al = int(255 * min(1, u / 0.35, max(0, left / 0.3))); f = font(150); w = width(d, s["card"], f, 14)
+        x = spaced(d, (W - w) / 2, 560, s["card"], f, AMBER + (al,), 14); d.rectangle((W / 2 - 190 * min(1, u / 0.6), 604, W / 2 + 190 * min(1, u / 0.6), 608), fill=CREAM + (al,))
+        d.text((W / 2, 690), s["text"], font=font(52, "SemiBold"), fill=CREAM + (al,), anchor="ms")
+        if s.get("small"): d.text((W / 2, 760), s["small"], font=font(34, "SemiBold"), fill=DIM + (al,), anchor="ms")
+        return o
+    o = Image.new("RGB", (W, H), BG); o.paste(takes[s["take"]].picture(s, s["from"] + u), (0, 0)); d = ImageDraw.Draw(o)
+    prev = F["shots"][max(0, F["shots"].index(s) - 1)]; v = 1 if prev is not s and prev.get("head") == s.get("head") and prev.get("text") == s.get("text") else min(1, u / 0.22)
+    d.rectangle((0, PH, W, PH + 3), fill=(58, 44, 30)); y = PH + 84; x = spaced(d, 64, y, s["head"], font(58), mix(AMBER, v), 4)
+    d.rectangle((x + 34, PH + 40, x + 37, PH + 92), fill=mix((110, 84, 52), v)); tx = x + 72; size = 40
+    while d.textlength(s["text"], font=font(size, "SemiBold")) > W - 56 - tx: size -= 1
+    d.text((tx, y - 5), s["text"], font=font(size, "SemiBold"), fill=mix(CREAM, v), anchor="ls"); return o
+def wav(p):
+    w = wave.open(p); x = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, w.getnchannels()).astype(np.float32) / 32768; assert w.getframerate() == RATE; return x[:, :2]
+def sound():
+    n = int(LEN * RATE) + 1; own = np.zeros((n, 2), np.float32); duck = np.ones(n, np.float32); fade = int(0.04 * RATE)
+    for i, s in enumerate(F["shots"]):
+        a0, a1 = int(s["start"] * RATE), int(s["end"] * RATE)
+        if not s.get("sound"): continue
+        x = wav(takes[s["take"]].dir + "/audio.wav"); b = int((s["from"] - takes[s["take"]].D["audio_start"]) * RATE); x = x[max(0, b):b + a1 - a0].copy()
+        r = np.linspace(0, 1, fade)[:, None]; x[:fade] *= r; x[-fade:] *= r[::-1]; own[a0:a0 + len(x)] += x * s.get("gain", 1.0); duck[a0:a1] = 0
+    k = int(0.12 * RATE); duck = np.convolve(np.pad(duck, k // 2, mode="edge"), np.ones(k) / k, "valid")[:n]
+    bed = wav(F["bed"]); bed = np.tile(bed, (n // len(bed) + 1, 1))[:n] * duck[:, None] * F.get("bed_gain", 0.5); m = own + bed
+    e = int(1.2 * RATE); m[-e:] *= np.linspace(1, 0, e)[:, None]; m = m[int(A.t0 * RATE):]; m *= min(1, 0.84 / max(1e-6, np.abs(m).max()))
+    w = wave.open(A.out + ".wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE); w.writeframes((m * 32767).astype(np.int16).tobytes()); w.close()
 def raw(i): return frame(A.t0 + i / A.fps).tobytes()
 if A.still is not None: frame(A.still).save(A.out); sys.exit()
-end = min(A.to or D["length"], D["length"]); n = int((end - A.t0) * A.fps); ff = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
+sound(); end = min(A.to or LEN, LEN); n = int((end - A.t0) * A.fps); ff = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
 win = lambda p: subprocess.check_output(["wslpath", "-w", p], text=True).strip() if ff.endswith(".exe") else p
-open(A.out, "ab").close(); cmd = [ff, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", str(A.fps), "-i", "-"]
-if D["audio_start"] is not None: cmd += ["-ss", "%.4f" % max(0, A.t0 - D["audio_start"]), "-itsoffset", "%.4f" % max(0, D["audio_start"] - A.t0), "-i", win(A.take + "/audio.wav"), "-c:a", "aac", "-b:a", "256k"]
-cmd += ["-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", "%.3f" % (n / A.fps), win(A.out)]
-p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+open(A.out, "ab").close()
+p = subprocess.Popen([ff, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", str(A.fps), "-i", "-", "-i", win(A.out + ".wav"), "-c:a", "aac", "-b:a", "256k",
+                      "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", "%.3f" % (n / A.fps), win(A.out)], stdin=subprocess.PIPE)
 with multiprocessing.get_context("fork").Pool(A.jobs) as pool:
-    for b in pool.imap(raw, range(n), chunksize=20): p.stdin.write(b)
-p.stdin.close(); sys.exit(p.wait())
+    for b in pool.imap(raw, range(n), chunksize=15): p.stdin.write(b)
+p.stdin.close(); r = p.wait(); os.remove(A.out + ".wav"); print("%.1f s, %d frames" % (LEN, n)); sys.exit(r)

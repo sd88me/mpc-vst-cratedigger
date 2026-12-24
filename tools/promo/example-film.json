@@ -1,0 +1,402 @@
+{
+ "takes": "takes",
+ "bed": "takes/bed.wav",
+ "bed_gain": 0.45,
+ "shots": [
+  {
+   "card": "CRATE DIGGER",
+   "text": "Dig records. Chop them. Play them. All on the MPC.",
+   "dur": 3.2,
+   "take": "A",
+   "at": 20
+  },
+  {
+   "take": "A2",
+   "from": 0.7,
+   "to": 5.5,
+   "head": "FILTERS",
+   "text": "Dig Discogs by genre, style, decade, region and country",
+   "view": "panel",
+   "cam": [
+    {
+     "t": 0.9,
+     "view": "plugin",
+     "ease": 1.0
+    }
+   ]
+  },
+  {
+   "take": "A2",
+   "from": 5.5,
+   "to": 10.0,
+   "head": "54 PRESETS",
+   "text": "One tap, from 70s US funk to Belgian new beat. Save your own too",
+   "cam": [
+    {
+     "t": 6.2,
+     "view": {
+      "zoom": [
+       850,
+       520,
+       860
+      ]
+     },
+     "ease": 1.0
+    }
+   ]
+  },
+  {
+   "take": "A",
+   "from": 13.6,
+   "to": 15.4,
+   "head": "PLAY",
+   "text": "Pick a sleeve and the record streams straight into your track"
+  },
+  {
+   "take": "A",
+   "from": 17.2,
+   "to": 22.7,
+   "head": "PLAY",
+   "text": "Pick a sleeve and the record streams straight into your track",
+   "sound": true
+  },
+  {
+   "take": "A",
+   "from": 22.7,
+   "to": 25.0,
+   "head": "STAR IT",
+   "text": "Keep a record, and its pads, in your crate",
+   "sound": true,
+   "cam": [
+    {
+     "t": 22.7,
+     "view": {
+      "zoom": [
+       890,
+       290,
+       770
+      ]
+     },
+     "ease": 0.7
+    }
+   ]
+  },
+  {
+   "take": "B",
+   "from": 1.6,
+   "to": 3.7,
+   "head": "DISCOGS",
+   "text": "The world's record collection, by your filters",
+   "view": {
+    "zoom": [
+     890,
+     300,
+     760
+    ]
+   }
+  },
+  {
+   "take": "B",
+   "from": 3.8,
+   "to": 5.6,
+   "head": "CHANNEL",
+   "text": "Dig through one YouTube channel",
+   "view": {
+    "zoom": [
+     890,
+     300,
+     760
+    ]
+   }
+  },
+  {
+   "take": "B",
+   "from": 9.4,
+   "to": 11.6,
+   "head": "CHANNEL",
+   "text": "Dig through one YouTube channel"
+  },
+  {
+   "take": "B",
+   "from": 12.7,
+   "to": 14.8,
+   "head": "LIBRARY",
+   "text": "Your own music files, from USB or the internal drive",
+   "view": {
+    "zoom": [
+     890,
+     300,
+     760
+    ]
+   }
+  },
+  {
+   "take": "B",
+   "from": 15.9,
+   "to": 18.1,
+   "head": "LIBRARY",
+   "text": "Your own music files, from USB or the internal drive"
+  },
+  {
+   "take": "B",
+   "from": 19.2,
+   "to": 20.9,
+   "head": "MY CRATE",
+   "text": "The records you starred, ready in every project",
+   "view": {
+    "zoom": [
+     890,
+     300,
+     760
+    ]
+   }
+  },
+  {
+   "take": "B",
+   "from": 21.9,
+   "to": 23.9,
+   "head": "MY CRATE",
+   "text": "The records you starred, ready in every project"
+  },
+  {
+   "take": "B",
+   "from": 25.2,
+   "to": 30.9,
+   "head": "YOUTUBE",
+   "text": "Type anything. MUSIC ONLY leaves out the videos",
+   "view": {
+    "zoom": [
+     890,
+     300,
+     760
+    ]
+   },
+   "cam": [
+    {
+     "t": 27.25,
+     "view": "plugin",
+     "ease": 0.3
+    }
+   ]
+  },
+  {
+   "take": "B",
+   "from": 36.4,
+   "to": 38.6,
+   "head": "YOUTUBE",
+   "text": "Type anything. MUSIC ONLY leaves out the videos"
+  },
+  {
+   "take": "C",
+   "from": 6.6,
+   "to": 12.9,
+   "head": "AUTO CHOP",
+   "text": "Finds the beat, the bars and the key, then cuts 8 pads while you listen",
+   "sound": true,
+   "cam": [
+    {
+     "t": 7.4,
+     "view": {
+      "zoom": [
+       860,
+       430,
+       840
+      ]
+     },
+     "ease": 1.0
+    }
+   ]
+  },
+  {
+   "take": "C",
+   "from": 20.8,
+   "to": 29.9,
+   "head": "8 PADS",
+   "text": "Loops, melodies, a break and a wild card, on the MPC's own pads",
+   "view": "panel",
+   "sound": true
+  },
+  {
+   "take": "E",
+   "from": 0.85,
+   "to": 9.6,
+   "head": "PLAY IT",
+   "text": "CHOKE is on: each pad cuts off the last one",
+   "view": "panel",
+   "cam": [
+    {
+     "t": 4.9,
+     "view": "plugin",
+     "ease": 1.0
+    }
+   ],
+   "sound": true
+  },
+  {
+   "take": "D",
+   "from": 4.2,
+   "to": 6.6,
+   "head": "NUDGE",
+   "text": "Move a chop by a beat or a bar",
+   "view": {
+    "zoom": [
+     890,
+     330,
+     760
+    ]
+   }
+  },
+  {
+   "take": "D",
+   "from": 8.3,
+   "to": 11.0,
+   "head": "RE-ROLL",
+   "text": "Not feeling it? Ask for another part of the record",
+   "sound": true,
+   "view": "plugin"
+  },
+  {
+   "take": "D",
+   "from": 15.0,
+   "to": 16.3,
+   "head": "LENGTH",
+   "text": "From 8 bars down to half a bar",
+   "view": {
+    "zoom": [
+     890,
+     560,
+     760
+    ]
+   }
+  },
+  {
+   "take": "D",
+   "from": 16.8,
+   "to": 18.0,
+   "head": "START ON",
+   "text": "Pads wait for the beat or the bar",
+   "view": {
+    "zoom": [
+     890,
+     560,
+     760
+    ]
+   }
+  },
+  {
+   "take": "D",
+   "from": 18.6,
+   "to": 19.9,
+   "head": "MODE",
+   "text": "One shot, hold or loop, for each pad",
+   "view": {
+    "zoom": [
+     890,
+     560,
+     760
+    ]
+   }
+  },
+  {
+   "take": "D",
+   "from": 21.6,
+   "to": 23.7,
+   "head": "ENABLED",
+   "text": "Switch off the pads you don't need",
+   "view": {
+    "zoom": [
+     890,
+     560,
+     760
+    ]
+   }
+  },
+  {
+   "take": "D",
+   "from": 24.4,
+   "to": 25.6,
+   "head": "BPM SYNC",
+   "text": "Pads follow your project's tempo",
+   "view": {
+    "zoom": [
+     890,
+     560,
+     760
+    ]
+   }
+  },
+  {
+   "take": "D",
+   "from": 25.6,
+   "to": 26.9,
+   "head": "BPM SYNC",
+   "text": "Pads follow your project's tempo",
+   "sound": true,
+   "view": {
+    "zoom": [
+     890,
+     560,
+     760
+    ]
+   }
+  },
+  {
+   "take": "D",
+   "from": 29.8,
+   "to": 32.2,
+   "head": "LEARN",
+   "text": "Put each chop on any pad or key",
+   "view": {
+    "zoom": [
+     890,
+     560,
+     760
+    ]
+   }
+  },
+  {
+   "take": "F",
+   "from": 0.7,
+   "to": 2.4,
+   "head": "NEXT, TOO",
+   "text": "The next record is chopped while this one plays"
+  },
+  {
+   "take": "F",
+   "from": 2.4,
+   "to": 5.6,
+   "head": "NEXT, TOO",
+   "text": "The next record is chopped while this one plays",
+   "sound": true
+  },
+  {
+   "take": "F",
+   "from": 14.5,
+   "to": 18.3,
+   "head": "EXPORT",
+   "text": "8 WAV files and an MPC drum kit, named and ready",
+   "view": "plugin",
+   "cam": [
+    {
+     "t": 15.2,
+     "view": {
+      "zoom": [
+       890,
+       560,
+       760
+      ]
+     },
+     "ease": 0.9
+    }
+   ]
+  },
+  {
+   "card": "CRATE DIGGER",
+   "text": "Free and open source",
+   "small": "by sd88me",
+   "dur": 3.5,
+   "take": "C",
+   "at": 10
+  }
+ ]
+}
