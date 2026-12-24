@@ -298,11 +298,11 @@ int main(void) {
         /* the MPC's own PRESET menu lists them; picking one loads it, Default and an empty slot do nothing, opening a project is left alone */
         {
             auto slot = [&](int i) { char b[128] = {0}; s2->d(s2, 29, i, 0, b, 0); return std::string(b); };
-            CHECK(s2->np == 97 && slot(0) == "Default" && slot(1) == name && slot(2) != "-" && slot(3) == "70S US FUNK" && slot(96) == "-", "the menu: %d '%s' '%s' '%s' '%s'", s2->np, slot(0).c_str(), slot(1).c_str(), slot(2).c_str(), slot(3).c_str());
+            CHECK(s2->np == 129 && slot(0) == "Default" && slot(1) == name && slot(2) != "-" && slot(3) == "70S US FUNK" && slot(128) == "-", "the menu: %d '%s' '%s' '%s' '%s'", s2->np, slot(0).c_str(), slot(1).c_str(), slot(2).c_str(), slot(3).c_str());
             CHECK(s2->d(s2, 3, 0, 0, nullptr, 0) == 1, "the menu's current preset");
             s2->d(s2, 2, 0, 2, nullptr, 0); settle();
             CHECK(text(s2, P_PRESET) != name && text(s2, P_SOURCE) == "DISCOGS" && s2->d(s2, 3, 0, 0, nullptr, 0) == 2, "after picking the second: '%s'", text(s2, P_PRESET).c_str());
-            s2->d(s2, 2, 0, 0, nullptr, 0); s2->d(s2, 2, 0, 90, nullptr, 0); settle();
+            s2->d(s2, 2, 0, 0, nullptr, 0); s2->d(s2, 2, 0, 120, nullptr, 0); settle();
             CHECK(text(s2, P_SOURCE) == "DISCOGS", "Default or an empty slot changed something");
             void *k = nullptr;
             const intptr_t n = s2->d(s2, 23, 0, 0, &k, 0);
@@ -314,7 +314,7 @@ int main(void) {
             /* the factory's: each sets exactly what it says, leaves CHOKE alone, and cannot be deleted */
             const float choke = s2->getP(s2, P_CHOKE);
             int nf = 0;
-            for (int i = 3; i < 97 && slot(i) != "-"; i++, nf++)
+            for (int i = 3; i < 129 && slot(i) != "-"; i++, nf++)
             {
                 const cd::Preset &q = cd::factory_presets()[(size_t)i - 3];
                 s2->d(s2, 2, 0, i, nullptr, 0); settle(120);
@@ -324,7 +324,7 @@ int main(void) {
                       "factory '%s' set %s / %s / %s / %s / %s", q.name.c_str(), text(s2, P_GENRE).c_str(), text(s2, P_STYLE).c_str(), text(s2, P_DECADE).c_str(), text(s2, P_REGION).c_str(), text(s2, P_COUNTRY).c_str());
                 CHECK(s2->getP(s2, P_CHOKE) == choke, "factory '%s' changed CHOKE", q.name.c_str());
             }
-            CHECK(nf == (int)cd::factory_presets().size() && nf <= 32, "%d factory presets in the menu", nf);
+            CHECK(nf == (int)cd::factory_presets().size() && nf <= 64, "%d factory presets in the menu", nf);
             s2->setP(s2, P_PRESET_DEL, 0.0f); s2->setP(s2, P_PRESET_DEL, 1.0f); settle(); s2->setP(s2, P_PRESET_DEL, 0.0f); s2->setP(s2, P_PRESET_DEL, 1.0f); settle(400);
             CHECK(text(s2, P_SEARCH_STATUS) == "FACTORY PRESETS STAY" && slot(2 + nf) == cd::factory_presets().back().name, "deleting a factory preset: '%s'", text(s2, P_SEARCH_STATUS).c_str());
             s2->setP(s2, P_PRESET_DEL, 0.0f);

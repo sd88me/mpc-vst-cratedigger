@@ -522,7 +522,7 @@ static std::string preset_title(Plugin *p) {   /* a name from what it digs: "ACI
     return t.empty() ? "ANYTHING" : upper(t).substr(0, 40);
 }
 static const long long DEL_MS = 3000;
-static const int MENU_SLOTS = cd::PresetBook::MAX + 32;   /* the user's and the factory's; fixed for good: it is the parameter's range */
+static const int MENU_SLOTS = cd::PresetBook::MAX + 64;   /* the user's and the factory's; fixed for good: it is the parameter's range */
 
 static int stepper_count(Plugin *p, int i) {
     if (i == P_PRESET) return (int)p->presets.size() + 1;
@@ -953,7 +953,7 @@ static int clock_seconds(const std::string &t) {
     return n == 3 ? a * 3600 + b * 60 + c : n == 2 ? a * 60 + b : 0;
 }
 
-static_assert(MENU_SLOTS == 96, "the PRESET parameter's range");
+static_assert(MENU_SLOTS == 128, "the PRESET parameter's range");
 
 class CrateDigger : public mpc::Plugin
 {
