@@ -242,6 +242,7 @@ int main(void) {
         AEffect *s1 = VSTPluginMain(host), *s2 = VSTPluginMain(host);
         settle(300);
         CHECK(s1->getP(s1, P_STAR) < 0.5f, "a star with no record");
+        CHECK(text(s1, P_NOW_PLAYING).empty(), "a title with no record: '%s'", text(s1, P_NOW_PLAYING).c_str());
         s1->setP(s1, P_STAR, 1.0f); settle(300);
         CHECK(s1->getP(s1, P_STAR) < 0.5f, "a star on nothing stayed lit");
         const std::string rc = "1\nhttps://www.youtube.com/watch?v=x\nAmen - Someone\nnote\n1000 16 0 0\n2000 16 0 0\n3000 8 0 1\n4000 16 0 2\n5000 16 0 0\n6000 16 0 0\n7000 8 0 3\n8000 4 2 4\n";
@@ -251,6 +252,7 @@ int main(void) {
         const uint32_t n = (uint32_t)(w.size() - at);
         for (int i = 0; i < 4; ++i) w[at - 4 + (size_t)i] = (char)(n >> (8 * i));
         s1->d(s1, 24, 0, (intptr_t)w.size(), (void *)w.data(), 0); settle(300);
+        CHECK(text(s1, P_NOW_PLAYING) == "Amen - Someone", "the pads' record with an empty deck: '%s'", text(s1, P_NOW_PLAYING).c_str());
         s1->setP(s1, P_STAR, 1.0f); settle(400);
         CHECK(s1->getP(s1, P_STAR) > 0.5f && text(s1, P_STAR) == "ON", "the star did not light");
         settle(1300);   /* the other instance looks about once a second */

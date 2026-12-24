@@ -790,7 +790,7 @@ static std::string display(Plugin *p, int i) {
         if (i == P_SEL_INFO) return sel_text(p);
         if (i == P_QUERY) return p->query.empty() ? std::string(p->kb ? "_" : "TAP TO TYPE") : upper(p->query) + (p->kb ? "_" : "");
         if (i == P_NOW_PLAYING) {
-            return on_deck(p) ? now_playing_text(p) : std::string();
+            return on_deck(p) ? now_playing_text(p) : full_title(star_target(p));   // stopped: still the record the pads came from
         }
         return "";
     default:

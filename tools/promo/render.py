@@ -21,7 +21,7 @@ def font(size, w="Bold"):
 cache = {}
 def img(path):
     if path not in cache:
-        if len(cache) > 8: cache.pop(next(iter(cache)))
+        if len(cache) > 24: cache.pop(next(iter(cache)))
         cache[path] = Image.open(path).convert("RGB")
     return cache[path]
 def put(out, src, x0, y0, x1, y1):             # src over the box x0..y1 of the output, in fractions of a pixel
@@ -56,7 +56,7 @@ class Take:
         c = self.view(shot.get("view", "plugin"))
         for k in shot.get("cam", []):
             if t < k["t"]: break
-            u = min(1, (t - k["t"]) / k.get("ease", 0.8)); u = u * u * (3 - 2 * u); v = self.view(k["view"])
+            u = min(1, (t - k["t"]) / k.get("ease", 0.8)); u = u * u * u * (u * (6 * u - 15) + 10); v = self.view(k["view"])
             w = math.exp(math.log(c[2]) * (1 - u) + math.log(v[2]) * u)
             f = (c[2] - w) / (c[2] - v[2]) if abs(c[2] - v[2]) > 1e-6 else u          # the centre follows the zoom, so the target does not swing
             c = (c[0] + (v[0] - c[0]) * f, c[1] + (v[1] - c[1]) * f, w)
@@ -80,42 +80,60 @@ class Take:
             o.paste(COL[kind], (int(X) - b, int(Y) - b), l.resize((2 * b, 2 * b), Image.LANCZOS))
         return o
 takes = {n: Take(n) for n in {s["take"] for s in F["shots"] if "take" in s}}
-t = 0
-for s in F["shots"]: s["start"] = t; t += s["dur"] if "card" in s else s["to"] - s["from"]; s["end"] = t
+FADE = F.get("fade", 0.45); t = 0                                       # shots overlap by this much: the picture and the sound cross over ("fade" in a shot: its own way in)
+for i, s in enumerate(F["shots"]):
+    q = F["shots"][i - 1]; on = i > 0 and "card" not in s and q.get("take") == s["take"] and q.get("to") == s["from"]      # the same take running on: no fade
+    s["in"] = 0 if on or not i else s.get("fade", FADE); t -= s["in"]; s["start"] = t; t += s["dur"] if "card" in s else s["to"] - s["from"]; s["end"] = t
+    s["same"] = i > 0 and (s.get("head"), s.get("text")) == (F["shots"][i - 1].get("head"), F["shots"][i - 1].get("text"))     # the caption stays
 LEN = t
-def mix(c, u): return tuple(int(BG[i] + (c[i] - BG[i]) * u) for i in range(3))
 def spaced(d, x, y, text, f, fill, gap):
     for ch in text: d.text((x, y), ch, font=f, fill=fill, anchor="ls"); x += d.textlength(ch, font=f) + gap
     return x - gap
 def width(d, text, f, gap): return sum(d.textlength(c, font=f) + gap for c in text) - gap
+def card(s, u):
+    key = ("card", s["start"])
+    if key not in cache:
+        p = takes[s["take"]].picture({"view": "plugin"}, s["at"]).resize((W, H)).filter(ImageFilter.GaussianBlur(9)); cache[key] = Image.blend(p, Image.new("RGB", (W, H), BG), 0.74)
+    o = cache[key].copy(); d = ImageDraw.Draw(o, "RGBA"); al = int(255 * min(1, u / 0.6)); f = font(150); w = width(d, s["card"], f, 14)
+    x = spaced(d, (W - w) / 2, 560, s["card"], f, AMBER + (al,), 14); r = min(1, u / 0.9); r = 190 * (1 - (1 - r) ** 3); d.rectangle((W / 2 - r, 604, W / 2 + r, 608), fill=CREAM + (al,))
+    d.text((W / 2, 690), s["text"], font=font(52, "SemiBold"), fill=CREAM + (al,), anchor="ms")
+    if s.get("small"): d.text((W / 2, 760), s["small"], font=font(34, "SemiBold"), fill=DIM + (al,), anchor="ms")
+    return o
+def bar(s):                                     # the caption bar of a shot, drawn once
+    key = ("bar", s["head"], s["text"])
+    if key not in cache:
+        o = Image.new("RGB", (W, BAR), BG); d = ImageDraw.Draw(o); d.rectangle((0, 0, W, 3), fill=(58, 44, 30)); x = spaced(d, 64, 84, s["head"], font(58), AMBER, 4)
+        d.rectangle((x + 34, 40, x + 37, 92), fill=(110, 84, 52)); tx = x + 72; size = 40
+        while d.textlength(s["text"], font=font(size, "SemiBold")) > W - 56 - tx: size -= 1
+        d.text((tx, 79), s["text"], font=font(size, "SemiBold"), fill=CREAM, anchor="ls"); cache[key] = o
+    return cache[key]
+def shot(s, T):
+    u = T - s["start"]
+    if "card" in s: return card(s, u)
+    o = Image.new("RGB", (W, H), BG); o.paste(takes[s["take"]].picture(s, s["from"] + u), (0, 0)); o.paste(bar(s), (0, PH)); return o
+def soft(v): return v * v * (3 - 2 * v)
 def frame(T):
-    s = next((s for s in F["shots"] if T < s["end"]), F["shots"][-1]); u = T - s["start"]; left = s["end"] - T
-    if "card" in s:
-        key = ("card", s["start"])
-        if key not in cache:
-            p = takes[s["take"]].picture({"view": "plugin"}, s["at"]).resize((W, H)).filter(ImageFilter.GaussianBlur(9)); cache[key] = Image.blend(p, Image.new("RGB", (W, H), BG), 0.74)
-        o = cache[key].copy(); d = ImageDraw.Draw(o, "RGBA"); al = int(255 * min(1, u / 0.35, max(0, left / 0.3))); f = font(150); w = width(d, s["card"], f, 14)
-        x = spaced(d, (W - w) / 2, 560, s["card"], f, AMBER + (al,), 14); d.rectangle((W / 2 - 190 * min(1, u / 0.6), 604, W / 2 + 190 * min(1, u / 0.6), 608), fill=CREAM + (al,))
-        d.text((W / 2, 690), s["text"], font=font(52, "SemiBold"), fill=CREAM + (al,), anchor="ms")
-        if s.get("small"): d.text((W / 2, 760), s["small"], font=font(34, "SemiBold"), fill=DIM + (al,), anchor="ms")
-        return o
-    o = Image.new("RGB", (W, H), BG); o.paste(takes[s["take"]].picture(s, s["from"] + u), (0, 0)); d = ImageDraw.Draw(o)
-    prev = F["shots"][max(0, F["shots"].index(s) - 1)]; v = 1 if prev is not s and prev.get("head") == s.get("head") and prev.get("text") == s.get("text") else min(1, u / 0.22)
-    d.rectangle((0, PH, W, PH + 3), fill=(58, 44, 30)); y = PH + 84; x = spaced(d, 64, y, s["head"], font(58), mix(AMBER, v), 4)
-    d.rectangle((x + 34, PH + 40, x + 37, PH + 92), fill=mix((110, 84, 52), v)); tx = x + 72; size = 40
-    while d.textlength(s["text"], font=font(size, "SemiBold")) > W - 56 - tx: size -= 1
-    d.text((tx, y - 5), s["text"], font=font(size, "SemiBold"), fill=mix(CREAM, v), anchor="ls"); return o
+    i = max(j for j, s in enumerate(F["shots"]) if s["start"] <= T or j == 0); s = F["shots"][i]; q = F["shots"][i - 1] if i else None; o = shot(s, T); u = T - s["start"]
+    if q and u < s["in"]: o = Image.blend(shot(q, T), o, soft(u / s["in"]))
+    if q and "card" not in s and "card" not in q and u < FADE:       # the old caption goes, then the new one comes: never two on top of each other
+        v = u / FADE; e = Image.new("RGB", (W, BAR), BG); ImageDraw.Draw(e).rectangle((0, 0, W, 3), fill=(58, 44, 30))
+        o.paste(bar(s) if s["same"] else Image.blend(bar(q), e, soft(2 * v)) if v < 0.5 else Image.blend(e, bar(s), soft(2 * v - 1)), (0, PH))
+    k = min(1, T / 0.5, max(0, LEN - T) / 0.7)     # up from black, down to black
+    return o if k >= 1 else Image.blend(Image.new("RGB", (W, H), (0, 0, 0)), o, k)
 def wav(p):
     w = wave.open(p); x = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, w.getnchannels()).astype(np.float32) / 32768; assert w.getframerate() == RATE; return x[:, :2]
 def sound():
-    n = int(LEN * RATE) + 1; own = np.zeros((n, 2), np.float32); duck = np.ones(n, np.float32); fade = int(0.04 * RATE)
+    n = int(LEN * RATE) + 1; own = np.zeros((n, 2), np.float32); cover = np.zeros(n, np.float32)       # cover: how much a take's own sound has taken over from the bed
     for i, s in enumerate(F["shots"]):
-        a0, a1 = int(s["start"] * RATE), int(s["end"] * RATE)
         if not s.get("sound"): continue
-        x = wav(takes[s["take"]].dir + "/audio.wav"); b = int((s["from"] - takes[s["take"]].D["audio_start"]) * RATE); x = x[max(0, b):b + a1 - a0].copy()
-        r = np.linspace(0, 1, fade)[:, None]; x[:fade] *= r; x[-fade:] *= r[::-1]; own[a0:a0 + len(x)] += x * s.get("gain", 1.0); duck[a0:a1] = 0
-    k = int(0.12 * RATE); duck = np.convolve(np.pad(duck, k // 2, mode="edge"), np.ones(k) / k, "valid")[:n]
-    bed = wav(F["bed"]); bed = np.tile(bed, (n // len(bed) + 1, 1))[:n] * duck[:, None] * F.get("bed_gain", 0.5); m = own + bed
+        a0, T = int(s["start"] * RATE), takes[s["take"]]; m = int((s["end"] - s["start"]) * RATE); b = int((s["from"] - T.D["audio_start"]) * RATE)
+        x = wav(T.dir + "/audio.wav"); x = x[max(0, b):max(0, b) + m].copy(); m = min(len(x), n - a0); x = x[:m]; e = np.ones(m, np.float32)
+        after = F["shots"][i + 1]["in"] if i + 1 < len(F["shots"]) else 0
+        for q, end in ((int(max(0.03, s.get("sound_in", s["in"] or 0.25)) * RATE), 0), (int(max(0.03, after) * RATE), 1)):
+            r = np.sin(np.linspace(0, np.pi / 2, q)); e[:q] *= 1 if end else r
+            if end: e[-q:] *= r[::-1]
+        own[a0:a0 + m] += x * e[:, None] * s.get("gain", 1.0); cover[a0:a0 + m] = np.maximum(cover[a0:a0 + m], e)
+    bed = wav(F["bed"]); bed = np.tile(bed, (n // len(bed) + 1, 1))[:n] * np.sqrt(np.maximum(0, 1 - cover ** 2))[:, None] * F.get("bed_gain", 0.5); m = own + bed
     e = int(1.2 * RATE); m[-e:] *= np.linspace(1, 0, e)[:, None]; m = m[int(A.t0 * RATE):]; m *= min(1, 0.84 / max(1e-6, np.abs(m).max()))
     w = wave.open(A.out + ".wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE); w.writeframes((m * 32767).astype(np.int16).tobytes()); w.close()
 def raw(i): return frame(A.t0 + i / A.fps).tobytes()
