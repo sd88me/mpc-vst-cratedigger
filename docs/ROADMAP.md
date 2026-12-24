@@ -120,7 +120,7 @@ Status, 2026-12-22 (beta on the Live III, not released):
   search when Discogs is not throttling; pads of a prepared record in 0.9 s instead of 14 s): 54 factory dig presets (30 of them electronic) (src/sample/factory_presets.h), after the user's own on FILTERS and in the PRESET
   menu; background chopping (with AUTO CHOP on, the next row is fetched and analysed while this one plays; SAMPLE says "READY, NEXT TOO").
 - Seen 2026-12-24, to look into: one record ended at 0:00 because its stream closed at once (the fallback played it the second time); the NOW title on
-  SAMPLE was empty once the deck is stopped (fixed the same day: it stays the record the pads came from; tested offline, not on the device yet).
+  SAMPLE was empty once the deck is stopped (fixed the same day: it stays the record the pads came from; checked on the Live III).
 - Next: keep-pitch sync, platter scratching.
 - H: the sampler look is Blender art on every tab. The deck look is the drawn art (the user chose it over the Blender turntable); only its SAMPLE pads are Blender. Before that its crate and consoles stayed as
   they were by choice. The SD88ME mark and sigil are on both looks.
@@ -132,6 +132,10 @@ Sample Edit > Process on a sample already in the project. A plugin cannot add sa
 host call for it), so CrateDigger writes WAVs plus a drum program (`.xpm`) to a folder; one Browser load puts them all on
 pads. To confirm on a device: the `.xpm` format the MPC accepts, and which notes the MPC's pads send on a plugin track
 (stock chromatic layout vs. mpc-vst-plugins' 16-pad drum layout patch).
+
+Say so wherever AUTO CHOP is described (README, catalog text, video): its FULL MIX pad is picked for 3.11's Auto Sample Kit (a sample with drums, bass and
+melody becomes a drum kit) and its MELODIC pad for Pitch to MIDI; the export is a drum program of all 8. Still to try on a device: Auto Sample Kit on an
+exported FULL MIX, and Pitch to MIDI on a MELODIC.
 
 Build order: A, C, B, D, E, then F and G alongside.
 
