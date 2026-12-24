@@ -84,7 +84,7 @@ public:
     bool refresh();
     const std::vector<Preset> &presets() const { return list_; }
     int same(const std::map<std::string, std::string> &v) const;   // the preset with exactly these settings, or -1
-    int add(Preset p);                            // its place, or -1. A name that is taken gets a number
+    int add(Preset p, const std::vector<Preset> &also = {});   // its place, or -1. A name that is taken (here, or in also) gets a number
     bool remove(const std::string &name);
     static std::string text(const std::vector<Preset> &v);
     static std::vector<Preset> parse(const std::string &s);

@@ -47,6 +47,7 @@
 #include "sample/pad_notes.h"
 #include "sample/crate.h"
 #include "sample/library.h"
+#include "sample/factory_presets.h"
 #include "sample/spawn_io.h"
 
 extern "C" plugin_api_v2_t *move_plugin_init_v2(const host_api_v1_t *host);
@@ -151,7 +152,8 @@ struct Engine {
     bool crate_play = false;              /* it came from the crate: its pads come back, AUTO CHOP or not */
     /* MY CRATE and the dig presets (sample/crate.h): copies of what the library thread last read, and what it is asked to write */
     std::vector<cd::Record> crate;
-    std::vector<cd::Preset> presets;
+    std::vector<cd::Preset> presets = cd::factory_presets();   /* the user's own, then the factory's */
+    size_t own_presets = 0;
     int view = VIEW_SEARCH;               /* the result rows: the last search, or `list` (the crate, the library) */
     std::string crate_query;
     std::vector<cd::Record> list;         /* the crate's records that match it, or what the library search found */
@@ -488,6 +490,10 @@ static void preset_apply(Plugin *p, const cd::Preset &q) {
     if (get("choke", t)) p->choke = t == "1";
     if (get("start_on", t)) p->quantize = t == "1" ? 1 : t == "2" ? 2 : 0;
 }
+static bool preset_is(const cd::Preset &q, const std::map<std::string, std::string> &now) {   /* do the settings it names stand as it has them? */
+    for (const auto &kv : q.v) { auto it = now.find(kv.first); if (it != now.end() && it->second != kv.second) return false; }
+    return true;
+}
 static int preset_index(Plugin *p) {   /* 1.. for the chosen one, 0 for none */
     if (!p->preset_name.empty()) for (size_t i = 0; i < p->presets.size(); ++i) if (p->presets[i].name == p->preset_name) return (int)i + 1;
     return 0;
@@ -515,6 +521,7 @@ static std::string preset_title(Plugin *p) {   /* a name from what it digs: "ACI
     return t.empty() ? "ANYTHING" : upper(t).substr(0, 40);
 }
 static const long long DEL_MS = 3000;
+static const int MENU_SLOTS = cd::PresetBook::MAX + 32;   /* the user's and the factory's; fixed for good: it is the parameter's range */
 
 static int stepper_count(Plugin *p, int i) {
     if (i == P_PRESET) return (int)p->presets.size() + 1;
@@ -721,8 +728,8 @@ static std::string display(Plugin *p, int i) {
         if (i == P_PRESET) {
             const int k = preset_index(p);
             if (k && now_ms() - p->del_at < DEL_MS) return "TAP DELETE AGAIN";
-            if (!k) return p->presets.empty() ? "SAVE A SETUP HERE" : "NO PRESET";
-            return p->preset_name + (p->presets[(size_t)k - 1].v == settings_now(p) ? "" : " *");   /* changed since */
+            if (!k) return "NO PRESET";
+            return p->preset_name + (preset_is(p->presets[(size_t)k - 1], settings_now(p)) ? "" : " *");   /* changed since */
         }
         if (i == P_PAD_SEL) return "PAD " + std::to_string(p->pad_sel + 1);
         if (i == P_PAD_LEN) return beats_text(PAD_BEATS[pad_len_index(p)]);
@@ -942,6 +949,8 @@ static int clock_seconds(const std::string &t) {
     return n == 3 ? a * 3600 + b * 60 + c : n == 2 ? a * 60 + b : 0;
 }
 
+static_assert(MENU_SLOTS == 96, "the PRESET parameter's range");
+
 class CrateDigger : public mpc::Plugin
 {
 public:
@@ -958,7 +967,7 @@ public:
             case T_STEPPER:
             {
                 int mx = i == P_GENRE ? N_CRATEDIG_GENRES : i == P_STYLE ? maxStyle : i == P_DECADE ? N_CRATEDIG_DECADES
-                       : i == P_REGION ? N_CRATEDIG_REGIONS : i == P_COUNTRY ? maxCountry : i == P_PAGE ? MAX_PAGES : i == P_PRESET ? cd::PresetBook::MAX + 1 : i == P_SOURCE ? NSOURCES
+                       : i == P_REGION ? N_CRATEDIG_REGIONS : i == P_COUNTRY ? maxCountry : i == P_PAGE ? MAX_PAGES : i == P_PRESET ? MENU_SLOTS + 1 : i == P_SOURCE ? NSOURCES
                        : i == P_CHANNEL ? (int)CHANNELS_MAX : i == P_MIN_LEN ? NMIN_LENS : i == P_MAX_LEN ? NMAX_LENS
                        : i == P_PAD_SEL ? cd::NPADS : i == P_PAD_LEN ? NPAD_BEATS : i == P_QUANTIZE || i == P_PAD_MODE ? 3 : i == P_BASE_NOTE ? 128 : 2;
                 addParam(mpc::intParam(s.key, s.name, 0, mx - 1, i == P_BASE_NOTE ? 36 : i == P_PAD_LEN ? 3 : i == P_MAX_LEN ? MAX_LEN_15 : 0));
@@ -981,7 +990,7 @@ public:
         // the MPC's own PRESET menu: "Default" (it changes nothing) and a slot per saved dig preset. The number of slots is fixed when the plugin
         // loads; the names are asked for each time (cdDispatcher)
         addProgram("Default", {});
-        for (int i = 0; i < cd::PresetBook::MAX; ++i) addProgram("-", {});
+        for (int i = 0; i < MENU_SLOTS; ++i) addProgram("-", {});
         shown_.assign((size_t)NPARAMS, std::string());
         held_ = new std::atomic<bool>[(size_t)NPARAMS];
         release_ = new std::atomic<bool>[(size_t)NPARAMS];
@@ -1368,7 +1377,8 @@ private:
         }
         else if (i == P_PRESET_DEL && preset_index(p))
         {
-            if (now_ms() - p->del_at < DEL_MS) { p->preset_del = p->preset_name; p->del_at = 0; }
+            if (preset_index(p) > (int)p->own_presets) { p->notice = "FACTORY PRESETS STAY"; p->notice_at = now_ms() + 3000; }
+            else if (now_ms() - p->del_at < DEL_MS) { p->preset_del = p->preset_name; p->del_at = 0; }
             else p->del_at = now_ms();
         }
         else if (is_key(i))
@@ -1738,7 +1748,7 @@ private:
             {
                 book.refresh();
                 int i = book.same(save.v);
-                if (i < 0) i = book.add(save);
+                if (i < 0) i = book.add(save, cd::factory_presets());
                 if (i >= 0) saved = book.presets()[(size_t)i].name;
                 else why = book.presets().size() >= (size_t)cd::PresetBook::MAX ? "NO ROOM FOR MORE PRESETS" : "CANNOT WRITE THE PRESETS";
                 b = true;
@@ -1754,7 +1764,13 @@ private:
                     e_.star_req.erase(e_.star_req.begin(), e_.star_req.begin() + (long)stars.size());
                     crate_list(&e_);
                 }
-                if (b) e_.presets = book.presets();
+                if (b)
+                {
+                    e_.presets = book.presets();
+                    e_.own_presets = e_.presets.size();
+                    const auto &f = cd::factory_presets();
+                    e_.presets.insert(e_.presets.end(), f.begin(), f.end());
+                }
                 if (!saved.empty()) e_.preset_name = saved;
                 if (!why.empty()) { e_.notice = why; e_.notice_at = now_ms() + 4000; }
             }
@@ -2021,7 +2037,7 @@ VstIntPtr cdDispatcher(AEffect *e, VstInt32 opcode, VstInt32 index, VstIntPtr va
         if (opcode == effSetProgram) { p->menuPick((int)value); return 0; }
         if (opcode == effGetProgram) return p->menuCurrent();
         if (opcode == effGetProgramName && ptr) { const int i = p->menuCurrent(); if (i) name(i); else std::strcpy(static_cast<char *>(ptr), "Default"); return 0; }
-        if (opcode == effGetProgramNameIndexed) { if (!ptr || index < 0 || index > cd::PresetBook::MAX) return 0; name(index); return 1; }
+        if (opcode == effGetProgramNameIndexed) { if (!ptr || index < 0 || index > MENU_SLOTS) return 0; name(index); return 1; }
     }
     if (opcode == effGetParamDisplay && e->object && ptr && index >= 0 && index < NPARAMS && PARAMS[index].type != T_TRIGGER)
     {

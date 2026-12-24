@@ -12,6 +12,7 @@
 #include "params_gen.h"
 #include "varispeed.h"
 #include "label_tints.h"
+#include "sample/factory_presets.h"
 
 typedef struct AEffect AEffect;
 typedef intptr_t (*cb)(AEffect *, int32_t, int32_t, intptr_t, void *, float);
@@ -282,7 +283,7 @@ int main(void) {
         const std::string g = text(s2, P_GENRE);
         s2->setP(s2, P_CHOKE, 0.0f); s2->setP(s2, P_DECADE, 1.0f); settle();
         const std::string dec = text(s2, P_DECADE);
-        CHECK(text(s2, P_PRESET) == "SAVE A SETUP HERE", "no presets: '%s'", text(s2, P_PRESET).c_str());
+        CHECK(text(s2, P_PRESET) == "NO PRESET", "no presets: '%s'", text(s2, P_PRESET).c_str());
         s2->setP(s2, P_PRESET_SAVE, 1.0f); settle(400);
         const std::string name = text(s2, P_PRESET);
         CHECK(name == "YOUTUBE Z", "preset name '%s'", name.c_str());
@@ -297,11 +298,11 @@ int main(void) {
         /* the MPC's own PRESET menu lists them; picking one loads it, Default and an empty slot do nothing, opening a project is left alone */
         {
             auto slot = [&](int i) { char b[128] = {0}; s2->d(s2, 29, i, 0, b, 0); return std::string(b); };
-            CHECK(s2->np == 65 && slot(0) == "Default" && slot(1) == name && slot(2) != "-" && slot(3) == "-", "the menu: %d '%s' '%s' '%s' '%s'", s2->np, slot(0).c_str(), slot(1).c_str(), slot(2).c_str(), slot(3).c_str());
+            CHECK(s2->np == 97 && slot(0) == "Default" && slot(1) == name && slot(2) != "-" && slot(3) == "70S US FUNK" && slot(96) == "-", "the menu: %d '%s' '%s' '%s' '%s'", s2->np, slot(0).c_str(), slot(1).c_str(), slot(2).c_str(), slot(3).c_str());
             CHECK(s2->d(s2, 3, 0, 0, nullptr, 0) == 1, "the menu's current preset");
             s2->d(s2, 2, 0, 2, nullptr, 0); settle();
             CHECK(text(s2, P_PRESET) != name && text(s2, P_SOURCE) == "DISCOGS" && s2->d(s2, 3, 0, 0, nullptr, 0) == 2, "after picking the second: '%s'", text(s2, P_PRESET).c_str());
-            s2->d(s2, 2, 0, 0, nullptr, 0); s2->d(s2, 2, 0, 9, nullptr, 0); settle();
+            s2->d(s2, 2, 0, 0, nullptr, 0); s2->d(s2, 2, 0, 90, nullptr, 0); settle();
             CHECK(text(s2, P_SOURCE) == "DISCOGS", "Default or an empty slot changed something");
             void *k = nullptr;
             const intptr_t n = s2->d(s2, 23, 0, 0, &k, 0);
@@ -310,6 +311,23 @@ int main(void) {
             s2->d(s2, 2, 0, 1, nullptr, 0); settle();
             CHECK(text(s2, P_SOURCE) == "DISCOGS", "the menu wrote over a project being opened");
             settle(3000);
+            /* the factory's: each sets exactly what it says, leaves CHOKE alone, and cannot be deleted */
+            const float choke = s2->getP(s2, P_CHOKE);
+            int nf = 0;
+            for (int i = 3; i < 97 && slot(i) != "-"; i++, nf++)
+            {
+                const cd::Preset &q = cd::factory_presets()[(size_t)i - 3];
+                s2->d(s2, 2, 0, i, nullptr, 0); settle(120);
+                auto is = [&](int par, const char *k) { const std::string w = q.v.at(k); return text(s2, par) == (w.empty() || w == "Any" ? "ANY" : up(w.c_str())); };
+                CHECK(q.name.size() <= 24 && slot(i) == q.name && text(s2, P_PRESET) == q.name, "factory %d: '%s' shows '%s'", i, q.name.c_str(), text(s2, P_PRESET).c_str());
+                CHECK(is(P_GENRE, "genre") && is(P_STYLE, "style") && is(P_DECADE, "decade") && is(P_REGION, "region") && is(P_COUNTRY, "country") && is(P_SOURCE, "source") && text(s2, P_MAX_LEN) == "15 MIN",
+                      "factory '%s' set %s / %s / %s / %s / %s", q.name.c_str(), text(s2, P_GENRE).c_str(), text(s2, P_STYLE).c_str(), text(s2, P_DECADE).c_str(), text(s2, P_REGION).c_str(), text(s2, P_COUNTRY).c_str());
+                CHECK(s2->getP(s2, P_CHOKE) == choke, "factory '%s' changed CHOKE", q.name.c_str());
+            }
+            CHECK(nf == (int)cd::factory_presets().size() && nf <= 32, "%d factory presets in the menu", nf);
+            s2->setP(s2, P_PRESET_DEL, 0.0f); s2->setP(s2, P_PRESET_DEL, 1.0f); settle(); s2->setP(s2, P_PRESET_DEL, 0.0f); s2->setP(s2, P_PRESET_DEL, 1.0f); settle(400);
+            CHECK(text(s2, P_SEARCH_STATUS) == "FACTORY PRESETS STAY" && slot(2 + nf) == cd::factory_presets().back().name, "deleting a factory preset: '%s'", text(s2, P_SEARCH_STATUS).c_str());
+            s2->setP(s2, P_PRESET_DEL, 0.0f);
             s2->d(s2, 2, 0, 1, nullptr, 0); settle();
             CHECK(text(s2, P_PRESET) == name && text(s2, P_DECADE) == dec, "picking the first again: '%s'", text(s2, P_PRESET).c_str());
         }

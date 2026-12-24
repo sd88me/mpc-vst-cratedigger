@@ -219,13 +219,14 @@ int PresetBook::same(const std::map<std::string, std::string> &v) const
     return -1;
 }
 
-int PresetBook::add(Preset p)
+int PresetBook::add(Preset p, const std::vector<Preset> &also)
 {
     refresh();
     if (list_.size() >= (size_t)MAX) return -1;
     const std::string base = p.name.empty() ? "PRESET" : flat(p.name);
     p.name = base;
-    auto taken = [&](const std::string &n) { return std::any_of(list_.begin(), list_.end(), [&](const Preset &q) { return q.name == n; }); };
+    auto in = [](const std::vector<Preset> &l, const std::string &n) { return std::any_of(l.begin(), l.end(), [&](const Preset &q) { return q.name == n; }); };
+    auto taken = [&](const std::string &n) { return in(list_, n) || in(also, n); };
     for (int n = 2; taken(p.name); ++n) p.name = base + " " + std::to_string(n);
     list_.push_back(p);
     if (save()) return (int)list_.size() - 1;
