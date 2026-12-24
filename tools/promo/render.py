@@ -10,7 +10,7 @@ import argparse, bisect, json, math, multiprocessing, os, shutil, subprocess, sy
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import numpy as np
 a = argparse.ArgumentParser(); a.add_argument("film"); a.add_argument("out"); a.add_argument("--fps", type=int, default=60)
-a.add_argument("--from", dest="t0", type=float, default=0); a.add_argument("--to", type=float); a.add_argument("--still", type=float); a.add_argument("--jobs", type=int, default=6)
+a.add_argument("--from", dest="t0", type=float, default=0); a.add_argument("--to", type=float); a.add_argument("--still", type=float); a.add_argument("--jobs", type=int, default=4)
 A = a.parse_args(); W, H, BAR = 1920, 1080, 132; PH = H - BAR            # the picture is above the caption bar
 F = json.load(open(A.film)); ROOT = F["takes"]; RATE = 44100
 BG = (13, 12, 11); COL = {"screen": (47, 216, 255), "hand": (125, 255, 106)}; LIFE = 0.45; LAG = 0.09   # the MPC answers a press about this much later
@@ -21,7 +21,8 @@ def font(size, w="Bold"):
 cache = {}
 def img(path):
     if path not in cache:
-        if len(cache) > 24: cache.pop(next(iter(cache)))
+        old = [k for k in cache if isinstance(k, str)]                       # pictures only (a plate is 15 MB); captions and cards stay
+        if len(old) > 5: cache.pop(old[0])
         cache[path] = Image.open(path).convert("RGB")
     return cache[path]
 def put(out, src, x0, y0, x1, y1):             # src over the box x0..y1 of the output, in fractions of a pixel
@@ -144,5 +145,8 @@ open(A.out, "ab").close()
 p = subprocess.Popen([ff, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", str(A.fps), "-i", "-", "-i", win(A.out + ".wav"), "-c:a", "aac", "-b:a", "256k",
                       "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", "%.3f" % (n / A.fps), win(A.out)], stdin=subprocess.PIPE)
 with multiprocessing.get_context("fork").Pool(A.jobs) as pool:
-    for b in pool.imap(raw, range(n), chunksize=15): p.stdin.write(b)
+    todo, i = [], 0                                       # at most this many frames (6 MB each) wait for the encoder at once
+    while todo or i < n:
+        while i < n and len(todo) < A.jobs * 8: todo.append(pool.apply_async(raw, (i,))); i += 1
+        p.stdin.write(todo.pop(0).get())
 p.stdin.close(); r = p.wait(); os.remove(A.out + ".wav"); print("%.1f s, %d frames" % (LEN, n)); sys.exit(r)
