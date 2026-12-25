@@ -5,7 +5,9 @@ film.json: {"takes": "folder with the take folders", "bed": "loop.wav", "bed_gai
   {"take": "A", "from": 1, "to": 5, "head": "FILTERS", "text": "one line", "view": "plugin", "cam": [{"t": 3, "view": "panel", "ease": 0.8}], "sound": true}
 (t in the take's seconds; sound: the take's own, otherwise the bed) or a card, {"card": "TITLE", "text": "line", "small": "line", "dur": 3, "take": "A", "at": 20}
 (that moment of the take, dimmed, behind the words). Views: panel, plugin, screen, {"zoom": [x, y, width]} in the MPC's pixels, or
-[centre x, centre y, width] in panel units. ffmpeg: $FFMPEG or the PATH."""
+[centre x, centre y, width] in panel units.
+Read, then watch: a shot with a new caption first shows it large over the dimmed first picture, held still, for "read" seconds (its own, or by the number of words;
+0: off), then the action runs. "live": true keeps the picture running under the title (the default when the take's own sound runs on). "tail": the last picture stays this long. ffmpeg: $FFMPEG or the PATH."""
 import argparse, bisect, json, math, multiprocessing, os, shutil, subprocess, sys, wave
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import numpy as np
@@ -13,7 +15,7 @@ a = argparse.ArgumentParser(); a.add_argument("film"); a.add_argument("out"); a.
 a.add_argument("--from", dest="t0", type=float, default=0); a.add_argument("--to", type=float); a.add_argument("--still", type=float); a.add_argument("--jobs", type=int, default=4)
 A = a.parse_args(); W, H, BAR = 1920, 1080, 132; PH = H - BAR            # the picture is above the caption bar
 F = json.load(open(A.film)); ROOT = F["takes"]; RATE = 44100
-BG = (13, 12, 11); COL = {"screen": (47, 216, 255), "hand": (125, 255, 106)}; LIFE = 0.45; LAG = 0.09   # the MPC answers a press about this much later
+BG = (13, 12, 11); COL = {"screen": (47, 216, 255), "drag": (47, 216, 255), "hand": (125, 255, 106)}; LIFE = 0.45; LAG = 0.09   # the MPC answers a press about this much later
 AMBER, CREAM, DIM = (255, 172, 62), (240, 230, 210), (168, 156, 136)
 FONTS = [os.environ.get("PROMO_FONTS", "")] + [os.path.expanduser(p) for p in ("~/mpc-vst-dx7/fonts", "~/mpc-vst-airwin2rack/tools/art/fonts")]     # Titillium Web, the MPC's own
 def font(size, w="Bold"):
@@ -39,7 +41,7 @@ class Take:
         SX, SY, SW, SH = self.scr
         for e in D["events"]:
             if "tap" in e or "move" in e:
-                x, y = e.get("tap") or e["move"]; self.marks.append((e["t"] + LAG, SX + x / 1280 * SW, SY + y / 800 * SH, "screen")); continue
+                x, y = e.get("tap") or e["move"]; self.marks.append((e["t"] + LAG, SX + x / 1280 * SW, SY + y / 800 * SH, "screen" if "tap" in e else "drag")); continue
             if "btn" in e: n, t = e["btn"], e["t"] + LAG
             else:
                 st, d1, d2 = e["input"]; kind, ch = st >> 4, (st & 15) + 1; t = e["t"]
@@ -71,7 +73,7 @@ class Take:
                 put(o, img("%s/plates/%d.png" % (self.dir, key[4])), ox, oy, ox + self.pw * k, oy + self.ph * k)
             put(o, img("%s/frames/%06d.jpg" % (self.dir, self.D["frames"][key[3]][1])), ox + SX * k, oy + SY * k, ox + (SX + SW) * k, oy + (SY + SH) * k)
             self.last = (key, o)
-        o = self.last[1]; live = [m for m in self.marks if 0 <= t - m[0] < LIFE]
+        o = self.last[1]; live = [m for m in self.marks if 0 <= t - m[0] < LIFE]; drag = [m for m in live if m[3] == "drag"]; live = [m for m in live if m[3] != "drag"] + drag[-1:]     # a drag: one mark, at the finger
         if not live: return o
         o = o.copy(); q = 3; z = min(1.5, max(1.0, k / 1.75))
         for mt, mx, my, kind in live:
@@ -84,8 +86,12 @@ takes = {n: Take(n) for n in {s["take"] for s in F["shots"] if "take" in s}}
 FADE = F.get("fade", 0.45); t = 0                                       # shots overlap by this much: the picture and the sound cross over ("fade" in a shot: its own way in)
 for i, s in enumerate(F["shots"]):
     q = F["shots"][i - 1]; on = i > 0 and "card" not in s and q.get("take") == s["take"] and q.get("to") == s["from"]      # the same take running on: no fade
-    s["in"] = 0 if on or not i else s.get("fade", FADE); t -= s["in"]; s["start"] = t; t += s["dur"] if "card" in s else s["to"] - s["from"]; s["end"] = t
-    s["same"] = i > 0 and (s.get("head"), s.get("text")) == (F["shots"][i - 1].get("head"), F["shots"][i - 1].get("text"))     # the caption stays
+    s["same"] = i > 0 and (s.get("head"), s.get("text")) == (q.get("head"), q.get("text"))     # the caption stays
+    s["in"] = 0 if on or not i else s.get("fade", FADE); t -= s["in"]; s["start"] = t
+    if "card" not in s:
+        s["read"] = 0 if s["same"] else s.get("read", min(4.0, max(2.4, 1.0 + 0.24 * len((s["head"] + " " + s["text"]).split())))); s["after"] = i > 0 and "card" in q; s["read"] += (s["in"] + 0.3 * s["after"]) if s["read"] else 0     # after a card the title waits until the card's own words are gone
+        s["hold"] = 0 if s.get("live", bool(on and s.get("sound") and q.get("sound"))) else s["read"]
+    t += s["dur"] if "card" in s else s["hold"] + s["to"] - s["from"] + s.get("tail", 0); s["end"] = t
 LEN = t
 def spaced(d, x, y, text, f, fill, gap):
     for ch in text: d.text((x, y), ch, font=f, fill=fill, anchor="ls"); x += d.textlength(ch, font=f) + gap
@@ -108,17 +114,36 @@ def bar(s):                                     # the caption bar of a shot, dra
         while d.textlength(s["text"], font=font(size, "SemiBold")) > W - 56 - tx: size -= 1
         d.text((tx, 79), s["text"], font=font(size, "SemiBold"), fill=CREAM, anchor="ls"); cache[key] = o
     return cache[key]
+def soft(v): v = min(1, max(0, v)); return v * v * (3 - 2 * v)
+OUT = 0.5                                        # the large title goes in this time, and the caption bar takes over
+def empty():
+    if "empty" not in cache: cache["empty"] = Image.new("RGB", (W, BAR), BG); ImageDraw.Draw(cache["empty"]).rectangle((0, 0, W, 3), fill=(58, 44, 30))
+    return cache["empty"]
+def title(s):                                    # the large title of a shot, drawn once: colours and mask
+    key = ("title", s["head"], s["text"])
+    if key not in cache:
+        l = Image.new("RGB", (W, PH), BG); m = Image.new("L", (W, PH), 0); f = font(128); d, e = ImageDraw.Draw(l), ImageDraw.Draw(m); w = width(d, s["head"], f, 10); y = PH // 2 - 10
+        for c, a1, a2 in ((d, AMBER, CREAM), (e, 255, 255)):
+            spaced(c, (W - w) / 2, y, s["head"], f, a1, 10); lines, g = [""], font(60, "SemiBold")
+            for word in s["text"].split():
+                if d.textlength(lines[-1] + " " + word, font=g) > 1560: lines.append("")
+                lines[-1] = (lines[-1] + " " + word).strip()
+            for n, line in enumerate(lines): c.text((W / 2, y + 100 + 76 * n), line, font=g, fill=a2, anchor="ms")
+        cache[key] = (l, m)
+    return cache[key]
 def shot(s, T):
     u = T - s["start"]
     if "card" in s: return card(s, u)
-    o = Image.new("RGB", (W, H), BG); o.paste(takes[s["take"]].picture(s, s["from"] + u), (0, 0)); o.paste(bar(s), (0, PH)); return o
-def soft(v): return v * v * (3 - 2 * v)
+    p = takes[s["take"]].picture(s, s["from"] + min(max(0, u - s["hold"]), s["to"] - s["from"])); o = Image.new("RGB", (W, H), BG); k = soft((s["read"] - u) / OUT) if s["read"] else 0
+    if k > 0:
+        k *= soft((u - s["in"]) / 0.4) if s["after"] or not s["in"] else 1; l, m = title(s); p = Image.blend(p, Image.new("RGB", p.size, BG), 0.76 * k); p.paste(l, (0, 0), m.point(lambda v: int(v * k)))
+    o.paste(p, (0, 0)); o.paste(Image.blend(empty(), bar(s), soft((u - s["read"] + OUT) / OUT)) if s["read"] else bar(s), (0, PH)); return o
 def frame(T):
     i = max(j for j, s in enumerate(F["shots"]) if s["start"] <= T or j == 0); s = F["shots"][i]; q = F["shots"][i - 1] if i else None; o = shot(s, T); u = T - s["start"]
     if q and u < s["in"]: o = Image.blend(shot(q, T), o, soft(u / s["in"]))
     if q and "card" not in s and "card" not in q and u < FADE:       # the old caption goes, then the new one comes: never two on top of each other
-        v = u / FADE; e = Image.new("RGB", (W, BAR), BG); ImageDraw.Draw(e).rectangle((0, 0, W, 3), fill=(58, 44, 30))
-        o.paste(bar(s) if s["same"] else Image.blend(bar(q), e, soft(2 * v)) if v < 0.5 else Image.blend(e, bar(s), soft(2 * v - 1)), (0, PH))
+        v = u / FADE; e = empty()
+        o.paste(bar(s) if s["same"] else Image.blend(bar(q), e, soft(2 * v)) if v < 0.5 else e if s["read"] else Image.blend(e, bar(s), soft(2 * v - 1)), (0, PH))
     k = min(1, T / 0.5, max(0, LEN - T) / 0.7)     # up from black, down to black
     return o if k >= 1 else Image.blend(Image.new("RGB", (W, H), (0, 0, 0)), o, k)
 def wav(p):
@@ -127,10 +152,10 @@ def sound():
     n = int(LEN * RATE) + 1; own = np.zeros((n, 2), np.float32); cover = np.zeros(n, np.float32)       # cover: how much a take's own sound has taken over from the bed
     for i, s in enumerate(F["shots"]):
         if not s.get("sound"): continue
-        a0, T = int(s["start"] * RATE), takes[s["take"]]; m = int((s["end"] - s["start"]) * RATE); b = int((s["from"] - T.D["audio_start"]) * RATE)
+        a0, T = int((s["start"] + s["hold"]) * RATE), takes[s["take"]]; m = int((s["end"] - s["start"] - s["hold"]) * RATE); b = int((s["from"] - T.D["audio_start"]) * RATE)
         x = wav(T.dir + "/audio.wav"); x = x[max(0, b):max(0, b) + m].copy(); m = min(len(x), n - a0); x = x[:m]; e = np.ones(m, np.float32)
         after = F["shots"][i + 1]["in"] if i + 1 < len(F["shots"]) else 0
-        for q, end in ((int(max(0.03, s.get("sound_in", s["in"] or 0.25)) * RATE), 0), (int(max(0.03, after) * RATE), 1)):
+        for q, end in ((int(max(0.03, s.get("sound_in", 0.35 if s["hold"] else s["in"] or 0.25)) * RATE), 0), (int(max(0.03, after) * RATE), 1)):
             r = np.sin(np.linspace(0, np.pi / 2, q)); e[:q] *= 1 if end else r
             if end: e[-q:] *= r[::-1]
         own[a0:a0 + m] += x * e[:, None] * s.get("gain", 1.0); cover[a0:a0 + m] = np.maximum(cover[a0:a0 + m], e)
@@ -138,6 +163,7 @@ def sound():
     e = int(1.2 * RATE); m[-e:] *= np.linspace(1, 0, e)[:, None]; m = m[int(A.t0 * RATE):]; m *= min(1, 0.84 / max(1e-6, np.abs(m).max()))
     w = wave.open(A.out + ".wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE); w.writeframes((m * 32767).astype(np.int16).tobytes()); w.close()
 def raw(i): return frame(A.t0 + i / A.fps).tobytes()
+if os.environ.get("LIST"): print("\n".join("%6.1f %5.1f  %s" % (s["start"], s["end"] - s["start"], s.get("head", s.get("card"))) for s in F["shots"]), "\n%.1f s" % LEN); sys.exit()
 if A.still is not None: frame(A.still).save(A.out); sys.exit()
 sound(); end = min(A.to or LEN, LEN); n = int((end - A.t0) * A.fps); ff = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
 win = lambda p: subprocess.check_output(["wslpath", "-w", p], text=True).strip() if ff.endswith(".exe") else p
