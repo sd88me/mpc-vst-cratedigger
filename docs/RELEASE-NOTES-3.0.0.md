@@ -43,4 +43,7 @@ them as a drum kit. There are also two new places to dig: your own music files, 
 - You need the rights to use what you sample.
 
 ## Tested
-@@TESTED@@
+On an MPC Live III with this version: installing over an earlier build, a Discogs search, playing from YouTube, BPM and key, AUTO CHOP, and
+the new tile. An export was checked on the build just before it, which differs only in the version number and the helper-program fix.
+
+Not tested yet on a Force or another 32-bit MPC. If you have one, please report how it goes in the issues.
