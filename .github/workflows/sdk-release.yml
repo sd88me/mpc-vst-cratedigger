@@ -49,8 +49,10 @@ jobs:
 
       - uses: docker/setup-qemu-action@v3
 
-      - name: Install Pillow
-        run: python3 -m pip install --quiet pillow
+      - name: Install what draws the skin (Pillow, CairoSVG, the DejaVu fonts)
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq install -y libcairo2 fonts-dejavu >/dev/null
+          python3 -m pip install --quiet pillow cairosvg
 
       - name: Set the version
         run: |
