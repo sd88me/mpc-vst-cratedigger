@@ -41,10 +41,10 @@ them as a drum kit. There are also two new places to dig: your own music files, 
 - On the screen, a pad in HOLD or LOOP mode starts with one tap and stops with the next. The MPC's own pads hold as usual.
 - An exported kit doesn't include CHOKE.
 - Your projects, token, channel list and `library.txt` are kept on upgrade.
+- On 32-bit MPCs the pads take longer to appear, and the record doesn't turn.
 - You need the rights to use what you sample.
 
 ## Tested
-On an MPC Live III with this version: installing over an earlier build, a Discogs search, playing from YouTube, BPM and key, AUTO CHOP, and
-the new tile. An export was checked on the build just before it, which differs only in the version number and the helper-program fix.
-
-Not tested yet on a Force or another 32-bit MPC. If you have one, please report how it goes in the issues.
+- **MPC Live III:** install over an earlier build, Discogs search, playing from YouTube, BPM and key, AUTO CHOP, export and the new tile.
+- **Akai Force (32-bit, MPC OS 3.10.1):** update from 2.2.5, Discogs search, playing from YouTube, BPM and key, AUTO CHOP and export. The pads take
+  longer there: about 45 seconds after you pick a record.

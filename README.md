@@ -127,7 +127,7 @@ the search daemon's. `tools/make_tui.py --preview` draws both looks offline into
 - On the screen, a pad in HOLD or LOOP mode starts with one tap and stops with the next.
 - Playback depends on yt-dlp resolving the linked sources live on the device; those paths break upstream from time to time, and a result can be
   unavailable in your region.
-- 3.0 is tested on an MPC Live III. It has not been tested on a Force or another 32-bit MPC yet; 2.2.4 was.
+- 3.0 is tested on an MPC Live III and an Akai Force (32-bit). On 32-bit MPCs the pads take longer to appear.
 
 ## Credits and licence
 Free software under the GNU General Public License, version 3 or later: see [LICENSE](LICENSE). It was MIT before 2026-11-24; code contributed under MIT keeps that notice ([LICENSE-MIT](LICENSE-MIT)). The streaming core is MIT licensed by Charles Vestal (`UPSTREAM_LICENSE.txt`, `UPSTREAM_THIRD_PARTY_NOTICES.md`) and stays under that licence. The channel
