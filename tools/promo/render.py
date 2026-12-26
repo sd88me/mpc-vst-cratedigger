@@ -6,6 +6,8 @@ film.json: {"takes": "folder with the take folders", "bed": "loop.wav", "bed_gai
 (t in the take's seconds; sound: the take's own, otherwise the bed) or a card, {"card": "TITLE", "text": "line", "small": "line", "dur": 3, "take": "A", "at": 20}
 (that moment of the take, dimmed, behind the words). Views: panel, plugin, screen, {"zoom": [x, y, width]} in the MPC's pixels, or
 [centre x, centre y, width] in panel units.
+A page at a time: {"list": "SOURCES", "text": "line", "lead": s, "step": s, "tail": s, "take": .., "at": .., "items": [{"head": .., "text": .., "new": true, "pics": [..]}]}: the items come one by one
+beside the page and stay. A picture is {"take", "at", "run": true (plays on from there), "for": s (then the next), "rect": [x0, y0, x1, y1] and "mark": the same, outlined, in the MPC's pixels}.
 Read, then watch: a shot with a new caption first shows it large over the dimmed first picture, held still, for "read" seconds (its own, or by the number of words;
 0: off), then the action runs. "live": true keeps the picture running under the title (the default when the take's own sound runs on). "tail": the last picture stays this long. ffmpeg: $FFMPEG or the PATH."""
 import argparse, bisect, json, math, multiprocessing, os, shutil, subprocess, sys, wave
@@ -82,16 +84,17 @@ class Take:
             d.ellipse((c - r * q, c - r * q, c + r * q, c + r * q), outline=al, width=int(4 * q * z)); rd = 7 * z * q * e; d.ellipse((c - rd, c - rd, c + rd, c + rd), fill=al)
             o.paste(COL[kind], (int(X) - b, int(Y) - b), l.resize((2 * b, 2 * b), Image.LANCZOS))
         return o
-takes = {n: Take(n) for n in {s["take"] for s in F["shots"] if "take" in s}}
+takes = {n: Take(n) for n in {s["take"] for s in F["shots"] if "take" in s} | {p["take"] for s in F["shots"] for i in s.get("items", []) for p in i["pics"]}}
 FADE = F.get("fade", 0.45); t = 0                                       # shots overlap by this much: the picture and the sound cross over ("fade" in a shot: its own way in)
 for i, s in enumerate(F["shots"]):
-    q = F["shots"][i - 1]; on = i > 0 and "card" not in s and q.get("take") == s["take"] and q.get("to") == s["from"]      # the same take running on: no fade
+    q = F["shots"][i - 1]; s["full"] = "card" in s or "list" in s; on = i > 0 and not s["full"] and q.get("take") == s["take"] and q.get("to") == s["from"]      # the same take running on: no fade
     s["same"] = i > 0 and (s.get("head"), s.get("text")) == (q.get("head"), q.get("text"))     # the caption stays
     s["in"] = 0 if on or not i else s.get("fade", FADE); t -= s["in"]; s["start"] = t
-    if "card" not in s:
-        s["read"] = 0 if s["same"] else s.get("read", min(4.0, max(2.4, 1.0 + 0.24 * len((s["head"] + " " + s["text"]).split())))); s["after"] = i > 0 and "card" in q; s["read"] += (s["in"] + 0.3 * s["after"]) if s["read"] else 0     # after a card the title waits until the card's own words are gone
+    if "list" in s: s["dur"] = s["in"] + s["lead"] + s["step"] * len(s["items"]) + s.get("tail", 0)      # counted from the end of the fade, so that items can sit on the bars of the music
+    if not s["full"]:
+        s["read"] = 0 if s["same"] else s.get("read", min(4.0, max(2.4, 1.0 + 0.24 * len((s["head"] + " " + s["text"]).split())))); s["after"] = i > 0 and q["full"]; s["read"] += (s["in"] + 0.3 * s["after"]) if s["read"] else 0     # after a card the title waits until the card's own words are gone
         s["hold"] = 0 if s.get("live", bool(on and s.get("sound") and q.get("sound"))) else s["read"]
-    t += s["dur"] if "card" in s else s["hold"] + s["to"] - s["from"] + s.get("tail", 0); s["end"] = t
+    t += s["dur"] if s["full"] else s["hold"] + s["to"] - s["from"] + s.get("tail", 0); s["end"] = t
 LEN = t
 def spaced(d, x, y, text, f, fill, gap):
     for ch in text: d.text((x, y), ch, font=f, fill=fill, anchor="ls"); x += d.textlength(ch, font=f) + gap
@@ -114,6 +117,47 @@ def bar(s):                                     # the caption bar of a shot, dra
         while d.textlength(s["text"], font=font(size, "SemiBold")) > W - 56 - tx: size -= 1
         d.text((tx, 79), s["text"], font=font(size, "SemiBold"), fill=CREAM, anchor="ls"); cache[key] = o
     return cache[key]
+def words(s, n, e):                              # the left side: heading and the first n items, the last of them e (0..1) in
+    key = ("words", s["start"], n)
+    if e < 1 or key not in cache:
+        o = Image.new("RGB", (LX, H), BG); d = ImageDraw.Draw(o, "RGBA"); size = 84
+        while width(d, s["list"], font(size), 6) > LX - 110: size -= 2
+        x = spaced(d, 64, 122, s["list"], font(size), AMBER, 6)
+        if s.get("new"): d.rounded_rectangle((x + 28, 70, x + 124, 116), 10, fill=AMBER); d.text((x + 76, 105), "NEW", font=font(34), fill=BG, anchor="ms")
+        d.text((64, 176), s["text"], font=font(36, "SemiBold"), fill=DIM, anchor="ls"); d.rectangle((64, 202, 264, 205), fill=(110, 84, 52))
+        N = len(s["items"]); row = min(150, 830 / N); one = row < 110; col = 64 + max(d.textlength(i["head"], font=font(38)) for i in s["items"]) + 34
+        for k, i in enumerate(s["items"][:n]):
+            a = e if k == n - 1 else 1; now = k == n - 1; y = 232 + row * k; dx = 26 * (1 - a); al = int(255 * a)
+            if now: d.rounded_rectangle((40, y + 4, LX - 24, y + row - 6), 12, fill=(255, 172, 62, int(34 * a)))
+            hf = font(38 if one else 50); hy = y + row / 2 + 13 if one else y + 62; d.text((64 + dx, hy), i["head"], font=hf, fill=AMBER + (al,), anchor="ls")
+            if i.get("new") and not one:
+                bx = 64 + dx + d.textlength(i["head"], font=hf) + 24; d.rounded_rectangle((bx, hy - 34, bx + 78, hy + 2), 8, fill=AMBER + (al,)); d.text((bx + 39, hy - 6), "NEW", font=font(27), fill=BG + (al,), anchor="ms")
+            tx, ty, size = (col if one else 64) + dx, hy if one else y + 112, 34 if one else 36
+            while d.textlength(i["text"], font=font(size, "SemiBold")) > LX - 44 - tx + dx: size -= 1
+            d.text((tx, ty), i["text"], font=font(size, "SemiBold"), fill=CREAM + (al,), anchor="ls")
+        if e < 1: return o
+        cache[key] = o
+    return cache[key]
+LX = 850; BX = (LX + 10, 24, W - 30, H - 24)      # the words' width; the box of the page
+def page(p, u):                                  # one picture of a list, in its box
+    T = takes[p["take"]]; f = T.D["frames"][max(0, bisect.bisect_right(T.ft, p["at"] + (u if p.get("run") else 0)) - 1)][1]; x0, y0, x1, y1 = p.get("rect", (632, 108, 1280, 738)); key = ("page", p["take"], f, x0, y0, x1, str(p.get("mark")))
+    if key not in cache:
+        for k in [k for k in cache if k[0] == "page"][:-4]: cache.pop(k)
+        o = Image.new("RGB", (W - LX, H), BG); k = min((BX[2] - BX[0]) / (x1 - x0), (BX[3] - BX[1]) / (y1 - y0)); w, h = round((x1 - x0) * k), round((y1 - y0) * k); X, Y = BX[0] - LX + (BX[2] - BX[0] - w) // 2, (H - h) // 2
+        o.paste(img("%s/frames/%06d.jpg" % (T.dir, f)).resize((w, h), Image.LANCZOS, box=(x0, y0, x1, y1)), (X, Y)); d = ImageDraw.Draw(o); d.rectangle((X - 2, Y - 2, X + w + 1, Y + h + 1), outline=(70, 54, 36), width=2)
+        if p.get("mark"):                        # the rest a little darker, a bright outline round the control
+            a, b, c, e = p["mark"]; z = [int(v) for v in (X + (a - x0) * k - 6, Y + (b - y0) * k - 6, X + (c - x0) * k + 6, Y + (e - y0) * k + 6)]; m = Image.new("L", o.size, 105); ImageDraw.Draw(m).rounded_rectangle(z, 14, fill=0); m = m.filter(ImageFilter.GaussianBlur(3))
+            o.paste(BG, (0, 0), m); ImageDraw.Draw(o).rounded_rectangle(z, 14, outline=COL["screen"], width=5)
+        cache[key] = o
+    return cache[key]
+def listing(s, u):
+    v = u - s["in"] - s["lead"]; n = 0 if v < 0 else min(len(s["items"]), int(v / s["step"]) + 1); L = [(-9.0, {k: s[k] for k in ("take", "at", "mark", "rect") if k in s})]
+    for k, i in enumerate(s["items"]):
+        t = k * s["step"]
+        for p in i["pics"]: L.append((t, p)); t += p.get("for", 0)
+    j = max(j for j, (t, p) in enumerate(L) if t <= v); o = Image.new("RGB", (W, H), BG); w = v - L[j][0]; p = page(L[j][1], w)
+    if j and w < 0.35: p = Image.blend(page(L[j - 1][1], v - L[j - 1][0]), p, soft(w / 0.35))
+    o.paste(p, (LX, 0)); o.paste(words(s, n, soft((v - (n - 1) * s["step"]) / 0.4) if n else 1), (0, 0)); return o
 def soft(v): v = min(1, max(0, v)); return v * v * (3 - 2 * v)
 OUT = 0.5                                        # the large title goes in this time, and the caption bar takes over
 def empty():
@@ -134,6 +178,7 @@ def title(s):                                    # the large title of a shot, dr
 def shot(s, T):
     u = T - s["start"]
     if "card" in s: return card(s, u)
+    if "list" in s: return listing(s, u)
     p = takes[s["take"]].picture(s, s["from"] + min(max(0, u - s["hold"]), s["to"] - s["from"])); o = Image.new("RGB", (W, H), BG); k = soft((s["read"] - u) / OUT) if s["read"] else 0
     if k > 0:
         k *= soft((u - s["in"]) / 0.4) if s["after"] or not s["in"] else 1; l, m = title(s); p = Image.blend(p, Image.new("RGB", p.size, BG), 0.76 * k); p.paste(l, (0, 0), m.point(lambda v: int(v * k)))
@@ -141,7 +186,7 @@ def shot(s, T):
 def frame(T):
     i = max(j for j, s in enumerate(F["shots"]) if s["start"] <= T or j == 0); s = F["shots"][i]; q = F["shots"][i - 1] if i else None; o = shot(s, T); u = T - s["start"]
     if q and u < s["in"]: o = Image.blend(shot(q, T), o, soft(u / s["in"]))
-    if q and "card" not in s and "card" not in q and u < FADE:       # the old caption goes, then the new one comes: never two on top of each other
+    if q and not s["full"] and not q["full"] and u < FADE:       # the old caption goes, then the new one comes: never two on top of each other
         v = u / FADE; e = empty()
         o.paste(bar(s) if s["same"] else Image.blend(bar(q), e, soft(2 * v)) if v < 0.5 else e if s["read"] else Image.blend(e, bar(s), soft(2 * v - 1)), (0, PH))
     k = min(1, T / 0.5, max(0, LEN - T) / 0.7)     # up from black, down to black
@@ -163,7 +208,7 @@ def sound():
     e = int(1.2 * RATE); m[-e:] *= np.linspace(1, 0, e)[:, None]; m = m[int(A.t0 * RATE):]; m *= min(1, 0.84 / max(1e-6, np.abs(m).max()))
     w = wave.open(A.out + ".wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE); w.writeframes((m * 32767).astype(np.int16).tobytes()); w.close()
 def raw(i): return frame(A.t0 + i / A.fps).tobytes()
-if os.environ.get("LIST"): print("\n".join("%6.1f %5.1f  %s" % (s["start"], s["end"] - s["start"], s.get("head", s.get("card"))) for s in F["shots"]), "\n%.1f s" % LEN); sys.exit()
+if os.environ.get("LIST"): print("\n".join("%6.1f %5.1f  %s" % (s["start"], s["end"] - s["start"], s.get("head", s.get("card", s.get("list")))) for s in F["shots"]), "\n%.1f s" % LEN); sys.exit()
 if A.still is not None: frame(A.still).save(A.out); sys.exit()
 sound(); end = min(A.to or LEN, LEN); n = int((end - A.t0) * A.fps); ff = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
 win = lambda p: subprocess.check_output(["wslpath", "-w", p], text=True).strip() if ff.endswith(".exe") else p
