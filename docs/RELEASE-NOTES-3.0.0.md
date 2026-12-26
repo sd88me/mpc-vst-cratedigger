@@ -32,6 +32,7 @@ them as a drum kit. There are also two new places to dig: your own music files, 
 
 **Fixes**
 - SYNC and MUSIC ONLY no longer switch over by themselves when you open a project.
+- On MPCs where the plugin's drive can't run programs, an update now replaces the plugin's helper programs too, and clears the old copy.
 - MAX LENGTH starts at 15 minutes.
 
 ## Good to know

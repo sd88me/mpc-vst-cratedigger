@@ -61,9 +61,6 @@ extern char **environ;
 #define CD_UID 'C', 'r', 'D', 'g'
 #endif
 #define CD_FOURCC(...) MPC_FOURCC(__VA_ARGS__)   // expands CD_UID before MPC_FOURCC counts its arguments
-#ifndef CD_VERSION
-#define CD_VERSION 2000
-#endif
 
 /* ---- constants ------------------------------------------------------------ */
 static const int BLOCK = 128;             /* core's native block (44.1 kHz, same as Move) */
@@ -889,11 +886,14 @@ static std::string locate_engine(std::string &error, bool &legacy) {
         if (can_run(src)) return src;
     }
     /* The plugin's drive cannot run programs (exFAT): keep a copy where it can. Stamped, so a new plugin version replaces it. */
-    char stamp[32];
-    std::snprintf(stamp, sizeof stamp, "engine-%d", CD_VERSION);
+    const std::string stamp = "engine-" CD_VERSION_TEXT;
     for (const char *base : {"/sdcard/vst/.cd-sdk", "/data/cratedigger", "/tmp/cratedigger"}) {
         std::string dest = std::string(base) + "/" + stamp;
         if (can_run(dest)) return dest;
+        for (const std::string &old : other_engines(base, stamp)) {   /* over 100 MB each */
+            LOG("removing the engine copy of another version: %s\n", old.c_str());
+            run({"rm", "-rf", old});
+        }
         if (!run({"mkdir", "-p", dest})) { LOG("cannot create %s\n", dest.c_str()); continue; }
         LOG("copying the engine bundle from %s to %s\n", src.c_str(), dest.c_str());
         if (!run({"cp", "-a", src + "/.", dest})) LOG("copying to %s failed\n", dest.c_str());

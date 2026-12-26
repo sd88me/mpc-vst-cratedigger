@@ -1,6 +1,8 @@
 /* Offline x86 test of the SDK front end (src/sdk/CrateDiggerPlugin.cpp) under ASan/UBSan, with a fake VST2 host. No engine bundle is
  * present, so the core is never created: this checks the host-facing logic (steppers and their dependents, the parameter-0 nudge, buttons
  * that spring back, the popup keyboard, lit buttons, text readouts, state chunks incl. a 1.x wrapper chunk). Prints OK or FAIL lines. */
+#include <fstream>
+#include <iterator>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -73,6 +75,11 @@ int main(void) {
     remove(skinFile);
     {
         AEffect *f = VSTPluginMain(host); settle(100);
+        {   /* the MPC is told the release version, and an engine copy is marked with it */
+            std::ifstream pj("plugin.json"); std::string all((std::istreambuf_iterator<char>(pj)), std::istreambuf_iterator<char>());
+            CHECK(all.find("\"version\": \"" CD_VERSION_TEXT "\"") != std::string::npos, "plugin.json does not have the version %s", CD_VERSION_TEXT);
+            CHECK(f->d(f, 49 /* effGetVendorVersion */, 0, 0, nullptr, 0) == CD_VERSION && CD_VERSION >= 3000, "the version told is %d", CD_VERSION);
+        }
         CHECK(text(f, P_SKIN) == "DECK" && PARAMS[P_SKIN].def == 1.0f, "a fresh install starts with the look '%s'", text(f, P_SKIN).c_str());
         f->d(f, 1, 0, 0, nullptr, 0);
         FILE *w = fopen(skinFile, "w"); CHECK(w, "can write %s", skinFile); if (w) { fputs("sampler\n", w); fclose(w); }
