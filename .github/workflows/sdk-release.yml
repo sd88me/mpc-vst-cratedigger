@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
           repository: open-mpc/mpc-vst-plugins
-          ref: aff0aa18f286676704478a463c3cd9b138499636
+          ref: a9a016e51a4037e40f12ba5ddbe47ec85e3c96bd
           submodules: recursive
           path: mpc-vst-plugins
 

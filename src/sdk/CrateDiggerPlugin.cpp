@@ -1627,12 +1627,12 @@ private:
         }
     }
 
-    // ---- skin switch (global): "sampler" or "deck" in <plugin folder>/cratedigger-skin.txt --------------------------------------
+    // ---- skin switch (global): "sampler" or "deck" in <plugin folder>/cratedigger-skin.txt; the deck when nothing was picked ------
     int readSkin() const
     {
         std::ifstream f(skinFile_);
         std::string w;
-        return (f >> w && w == "deck") ? 1 : 0;
+        return (f >> w && w == "sampler") ? 0 : 1;
     }
 
     void writeSkin(int v) const   // worker thread (.tmp + rename)

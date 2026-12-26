@@ -580,7 +580,7 @@ class Deck:
         p.wave(ink=[(122, 72, 26), (236, 150, 52), (255, 228, 160)], strip=20, tag="_dk")
         for cx, (param, lab) in zip([716 + i * 118 for i in range(5)], [("nudge_bar_back", "<< BAR"), ("nudge_beat_back", "< BEAT"), ("set_here", "SET HERE"), ("nudge_beat_fwd", "BEAT >"), ("nudge_bar_fwd", "BAR >")]):
             self.key(p, param, (cx - 56, 166, cx + 56, 192), self.dkey("silver" if param == "set_here" else "black", lab, 11), name=param)
-        have_pads = os.path.exists(os.path.join(T.BLDIR, "parts", "pad_up.png")) and "--no-blender" not in sys.argv
+        have_pads = os.path.exists(os.path.join(T.BLDIR, "pad_up.webp")) and "--no-blender" not in sys.argv
         lamp = Image.new("RGBA", (80, 160), (0, 0, 0, 0))      # the export lamps, amber as on the keys
         ld = ImageDraw.Draw(lamp)
         ld.ellipse([26, 26, 54, 54], fill=(70, 40, 20, 255), outline=(18, 12, 8, 255), width=4)

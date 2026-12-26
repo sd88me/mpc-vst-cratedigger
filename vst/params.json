@@ -573,7 +573,8 @@
   {
    "key": "skin",
    "name": "Skin",
-   "type": "toggle"
+   "type": "toggle",
+   "default": 1
   },
   {
    "key": "platter",

@@ -49,12 +49,12 @@ PAD_X, PAD_TOP, PAD_BOT = 14, 26, 14
 
 # ---- the Blender art (tools/blender/cd_panel.py renders build/blender/sample_bg.png and build/blender/parts/*.png; render.sh): used by the pages that have it
 BL = {"on": False}
-BLDIR = os.path.join(ROOT, "build", "blender")
+BLDIR = os.path.join(ROOT, "tools", "blender", "art")       # the renders, packed by tools/blender/pack_art.py
 
 
 def bl_part(name, w=None, h=None):
     """A rendered part (2x), as an RGBA image (w x h px, or at its own size / 2)."""
-    im = Image.open(os.path.join(BLDIR, "parts", name + ".png")).convert("RGBA")
+    im = Image.open(os.path.join(BLDIR, name + ".webp")).convert("RGBA")
     return im.resize((w or im.width // 2, h or im.height // 2), Image.LANCZOS)
 
 
@@ -444,8 +444,8 @@ class NullCanvas:
 
 def page_canvas(name):
     """The page's drawn canvas, or (BL on) the Blender background with a canvas that ignores drawing. BL stays on while the page is built."""
-    f = os.path.join(BLDIR, "%s_bg.png" % name.lower())
-    if os.path.exists(f) and os.path.isdir(os.path.join(BLDIR, "parts")) and "--no-blender" not in sys.argv:
+    f = os.path.join(BLDIR, "%s_bg.webp" % name.lower())
+    if os.path.exists(f) and "--no-blender" not in sys.argv:
         BL["on"] = True
         return NullCanvas(Image.open(f).convert("RGB"))
     BL["on"] = False
@@ -631,7 +631,7 @@ class BgImage:
 
 
 def build_sample():
-    if os.path.exists(os.path.join(BLDIR, "sample_bg.png")) and os.path.isdir(os.path.join(BLDIR, "parts")) and "--no-blender" not in sys.argv:
+    if os.path.exists(os.path.join(BLDIR, "sample_bg.webp")) and "--no-blender" not in sys.argv:
         BL["on"] = True
         try:
             return build_sample_blender()
@@ -643,7 +643,7 @@ def build_sample():
 def build_sample_blender():
     """The SAMPLE tab on the Blender art: the pads (big, grey, a light ring; EXP beside each caption) on the left, the selected pad's edits and
     settings on the right, the dig's progress and the selected pad's details on the LCD. Positions are the ones tools/blender/cd_panel.py draws."""
-    c = BgImage(Image.open(os.path.join(BLDIR, "sample_bg.png")).convert("RGB"))
+    c = BgImage(Image.open(os.path.join(BLDIR, "sample_bg.webp")).convert("RGB"))
     p = Page("SAMPLE", 3)
     p.lcd_text("now_playing", 132, 112, 480, size=22, h=32)
     p.lcd_text("sample_status", 132, 152, 480, size=26, h=38)
@@ -738,7 +738,7 @@ def add_keyboard(p):
     # the popup keyboard, shown while `kb` is on: the whole page, the text being typed in a field at its top, the keys below
     ind = ["IndexedEnabling/1/2/%s" % P("kb")]
     fx0, fy0, fx1, fy1 = KB_FIELD
-    kbbg = os.path.join(BLDIR, "kb_bg.png")
+    kbbg = os.path.join(BLDIR, "kb_bg.webp")
     if BL["on"] and os.path.exists(kbbg):
         pimg = save(Image.open(kbbg).convert("RGB").resize((1280, 628), Image.LANCZOS).convert("RGBA"), "kb_plate.png")
     else:

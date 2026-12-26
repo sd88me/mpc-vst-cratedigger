@@ -68,6 +68,19 @@ static std::string up(const char *s) { std::string r = s; for (auto &c : r) c = 
 int main(void) {
     for (int g = 0; g < N_CRATEDIG_GENRES; g++) g_maxStyle = std::max(g_maxStyle, styles_for_genre(CRATEDIG_GENRES[g])->n);
     for (int r = 0; r < N_CRATEDIG_REGIONS; r++) g_maxCountry = std::max(g_maxCountry, N_COUNTRIES_BY_REGION[r]);
+    /* the look: the deck when nobody has picked one, a picked sampler stays (cratedigger-skin.txt in the plugin folder, which is this repo here) */
+    const char *skinFile = "cratedigger-skin.txt";
+    remove(skinFile);
+    {
+        AEffect *f = VSTPluginMain(host); settle(100);
+        CHECK(text(f, P_SKIN) == "DECK" && PARAMS[P_SKIN].def == 1.0f, "a fresh install starts with the look '%s'", text(f, P_SKIN).c_str());
+        f->d(f, 1, 0, 0, nullptr, 0);
+        FILE *w = fopen(skinFile, "w"); CHECK(w, "can write %s", skinFile); if (w) { fputs("sampler\n", w); fclose(w); }
+        f = VSTPluginMain(host); settle(100);
+        CHECK(text(f, P_SKIN) == "SAMPLER", "a picked sampler look came back as '%s'", text(f, P_SKIN).c_str());
+        f->d(f, 1, 0, 0, nullptr, 0);
+        remove(skinFile);
+    }
     AEffect *a = VSTPluginMain(host), *b = VSTPluginMain(host);
     CHECK(a && b && a != b, "two instances");
     CHECK(a->npar == NPARAMS && NPARAMS == 580, "param count %d", a->npar);

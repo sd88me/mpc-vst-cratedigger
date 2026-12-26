@@ -697,7 +697,7 @@ static const param_t PARAMS[NPARAMS] = {
     {"speed_33", "Speed 33", T_TRIGGER, 0.0f, 1.0f, 0.0f},
     {"speed_45", "Speed 45", T_TRIGGER, 0.0f, 1.0f, 0.0f},
     {"pitch_reset", "Pitch Reset", T_TRIGGER, 0.0f, 1.0f, 0.0f},
-    {"skin", "Skin", T_TOGGLE, 0.0f, 1.0f, 0.0f},
+    {"skin", "Skin", T_TOGGLE, 0.0f, 1.0f, 1.0f},
     {"platter", "Platter", T_ANIM, 0.0f, 359.0f, 0.0f},
     {"arm", "Tonearm", T_ANIM, 0.0f, 255.0f, 0.0f},
     {"label_tint", "Label Tint", T_ANIM, 0.0f, 23.0f, 0.0f},
