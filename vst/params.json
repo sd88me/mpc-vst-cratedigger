@@ -573,7 +573,8 @@
   {
    "key": "skin",
    "name": "Skin",
-   "type": "toggle"
+   "type": "toggle",
+   "default": 1
   },
   {
    "key": "platter",
@@ -2128,6 +2129,1155 @@
    "name": "Cover 255",
    "type": "anim",
    "max": 511
+  },
+  {
+   "key": "dig",
+   "name": "Dig It",
+   "type": "trigger"
+  },
+  {
+   "key": "auto_dig",
+   "name": "Auto Dig",
+   "type": "toggle"
+  },
+  {
+   "key": "sample_status",
+   "name": "Sample Status",
+   "type": "readout"
+  },
+  {
+   "key": "pad_1",
+   "name": "Pad 1",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_2",
+   "name": "Pad 2",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_3",
+   "name": "Pad 3",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_4",
+   "name": "Pad 4",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_5",
+   "name": "Pad 5",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_6",
+   "name": "Pad 6",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_7",
+   "name": "Pad 7",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_8",
+   "name": "Pad 8",
+   "type": "trigger"
+  },
+  {
+   "key": "pad_info_1",
+   "name": "Pad 1 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_info_2",
+   "name": "Pad 2 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_info_3",
+   "name": "Pad 3 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_info_4",
+   "name": "Pad 4 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_info_5",
+   "name": "Pad 5 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_info_6",
+   "name": "Pad 6 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_info_7",
+   "name": "Pad 7 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_info_8",
+   "name": "Pad 8 Info",
+   "type": "readout"
+  },
+  {
+   "key": "pad_sel",
+   "name": "Pad Select",
+   "type": "stepper"
+  },
+  {
+   "key": "pad_len",
+   "name": "Pad Length",
+   "type": "stepper"
+  },
+  {
+   "key": "nudge_bar_back",
+   "name": "Bar <",
+   "type": "trigger"
+  },
+  {
+   "key": "nudge_beat_back",
+   "name": "Beat <",
+   "type": "trigger"
+  },
+  {
+   "key": "nudge_beat_fwd",
+   "name": "Beat >",
+   "type": "trigger"
+  },
+  {
+   "key": "nudge_bar_fwd",
+   "name": "Bar >",
+   "type": "trigger"
+  },
+  {
+   "key": "reroll",
+   "name": "Re-roll",
+   "type": "trigger"
+  },
+  {
+   "key": "set_here",
+   "name": "Set Here",
+   "type": "trigger"
+  },
+  {
+   "key": "exp_1",
+   "name": "Export Pad 1",
+   "type": "toggle"
+  },
+  {
+   "key": "exp_2",
+   "name": "Export Pad 2",
+   "type": "toggle"
+  },
+  {
+   "key": "exp_3",
+   "name": "Export Pad 3",
+   "type": "toggle"
+  },
+  {
+   "key": "exp_4",
+   "name": "Export Pad 4",
+   "type": "toggle"
+  },
+  {
+   "key": "exp_5",
+   "name": "Export Pad 5",
+   "type": "toggle"
+  },
+  {
+   "key": "exp_6",
+   "name": "Export Pad 6",
+   "type": "toggle"
+  },
+  {
+   "key": "exp_7",
+   "name": "Export Pad 7",
+   "type": "toggle"
+  },
+  {
+   "key": "exp_8",
+   "name": "Export Pad 8",
+   "type": "toggle"
+  },
+  {
+   "key": "export",
+   "name": "Export",
+   "type": "trigger"
+  },
+  {
+   "key": "bits24",
+   "name": "24-bit",
+   "type": "toggle"
+  },
+  {
+   "key": "tempo_lock",
+   "name": "Lock Tempo",
+   "type": "toggle"
+  },
+  {
+   "key": "quantize",
+   "name": "Quantize",
+   "type": "stepper"
+  },
+  {
+   "key": "pad_mode",
+   "name": "Pad Mode",
+   "type": "stepper"
+  },
+  {
+   "key": "base_note",
+   "name": "Base Note",
+   "type": "stepper"
+  },
+  {
+   "key": "learn",
+   "name": "Learn",
+   "type": "trigger"
+  },
+  {
+   "key": "sel_info",
+   "name": "Pad Detail",
+   "type": "readout"
+  },
+  {
+   "key": "exp_pad",
+   "name": "Export pad",
+   "type": "toggle"
+  },
+  {
+   "key": "wf_0",
+   "name": "Wave 0",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_1",
+   "name": "Wave 1",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_2",
+   "name": "Wave 2",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_3",
+   "name": "Wave 3",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_4",
+   "name": "Wave 4",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_5",
+   "name": "Wave 5",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_6",
+   "name": "Wave 6",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_7",
+   "name": "Wave 7",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_8",
+   "name": "Wave 8",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_9",
+   "name": "Wave 9",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_10",
+   "name": "Wave 10",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_11",
+   "name": "Wave 11",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_12",
+   "name": "Wave 12",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_13",
+   "name": "Wave 13",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_14",
+   "name": "Wave 14",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_15",
+   "name": "Wave 15",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_16",
+   "name": "Wave 16",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_17",
+   "name": "Wave 17",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_18",
+   "name": "Wave 18",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_19",
+   "name": "Wave 19",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_20",
+   "name": "Wave 20",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_21",
+   "name": "Wave 21",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_22",
+   "name": "Wave 22",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_23",
+   "name": "Wave 23",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_24",
+   "name": "Wave 24",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_25",
+   "name": "Wave 25",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_26",
+   "name": "Wave 26",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_27",
+   "name": "Wave 27",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_28",
+   "name": "Wave 28",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_29",
+   "name": "Wave 29",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_30",
+   "name": "Wave 30",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_31",
+   "name": "Wave 31",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_32",
+   "name": "Wave 32",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_33",
+   "name": "Wave 33",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_34",
+   "name": "Wave 34",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_35",
+   "name": "Wave 35",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_36",
+   "name": "Wave 36",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_37",
+   "name": "Wave 37",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_38",
+   "name": "Wave 38",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_39",
+   "name": "Wave 39",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_40",
+   "name": "Wave 40",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_41",
+   "name": "Wave 41",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_42",
+   "name": "Wave 42",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_43",
+   "name": "Wave 43",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_44",
+   "name": "Wave 44",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_45",
+   "name": "Wave 45",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_46",
+   "name": "Wave 46",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_47",
+   "name": "Wave 47",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_48",
+   "name": "Wave 48",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_49",
+   "name": "Wave 49",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_50",
+   "name": "Wave 50",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_51",
+   "name": "Wave 51",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_52",
+   "name": "Wave 52",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_53",
+   "name": "Wave 53",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_54",
+   "name": "Wave 54",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_55",
+   "name": "Wave 55",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_56",
+   "name": "Wave 56",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_57",
+   "name": "Wave 57",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_58",
+   "name": "Wave 58",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_59",
+   "name": "Wave 59",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_60",
+   "name": "Wave 60",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_61",
+   "name": "Wave 61",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_62",
+   "name": "Wave 62",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_63",
+   "name": "Wave 63",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_64",
+   "name": "Wave 64",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_65",
+   "name": "Wave 65",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_66",
+   "name": "Wave 66",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_67",
+   "name": "Wave 67",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_68",
+   "name": "Wave 68",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_69",
+   "name": "Wave 69",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_70",
+   "name": "Wave 70",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_71",
+   "name": "Wave 71",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_72",
+   "name": "Wave 72",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_73",
+   "name": "Wave 73",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_74",
+   "name": "Wave 74",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_75",
+   "name": "Wave 75",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_76",
+   "name": "Wave 76",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_77",
+   "name": "Wave 77",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_78",
+   "name": "Wave 78",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_79",
+   "name": "Wave 79",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_80",
+   "name": "Wave 80",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_81",
+   "name": "Wave 81",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_82",
+   "name": "Wave 82",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_83",
+   "name": "Wave 83",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_84",
+   "name": "Wave 84",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_85",
+   "name": "Wave 85",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_86",
+   "name": "Wave 86",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_87",
+   "name": "Wave 87",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_88",
+   "name": "Wave 88",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_89",
+   "name": "Wave 89",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_90",
+   "name": "Wave 90",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_91",
+   "name": "Wave 91",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_92",
+   "name": "Wave 92",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_93",
+   "name": "Wave 93",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_94",
+   "name": "Wave 94",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_95",
+   "name": "Wave 95",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_96",
+   "name": "Wave 96",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_97",
+   "name": "Wave 97",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_98",
+   "name": "Wave 98",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_99",
+   "name": "Wave 99",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_100",
+   "name": "Wave 100",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_101",
+   "name": "Wave 101",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_102",
+   "name": "Wave 102",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wf_103",
+   "name": "Wave 103",
+   "type": "anim",
+   "max": 47
+  },
+  {
+   "key": "wp_0",
+   "name": "Wave Tap 0",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_1",
+   "name": "Wave Tap 1",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_2",
+   "name": "Wave Tap 2",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_3",
+   "name": "Wave Tap 3",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_4",
+   "name": "Wave Tap 4",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_5",
+   "name": "Wave Tap 5",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_6",
+   "name": "Wave Tap 6",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_7",
+   "name": "Wave Tap 7",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_8",
+   "name": "Wave Tap 8",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_9",
+   "name": "Wave Tap 9",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_10",
+   "name": "Wave Tap 10",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_11",
+   "name": "Wave Tap 11",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_12",
+   "name": "Wave Tap 12",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_13",
+   "name": "Wave Tap 13",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_14",
+   "name": "Wave Tap 14",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_15",
+   "name": "Wave Tap 15",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_16",
+   "name": "Wave Tap 16",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_17",
+   "name": "Wave Tap 17",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_18",
+   "name": "Wave Tap 18",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_19",
+   "name": "Wave Tap 19",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_20",
+   "name": "Wave Tap 20",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_21",
+   "name": "Wave Tap 21",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_22",
+   "name": "Wave Tap 22",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_23",
+   "name": "Wave Tap 23",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_24",
+   "name": "Wave Tap 24",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_25",
+   "name": "Wave Tap 25",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_26",
+   "name": "Wave Tap 26",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_27",
+   "name": "Wave Tap 27",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_28",
+   "name": "Wave Tap 28",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_29",
+   "name": "Wave Tap 29",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_30",
+   "name": "Wave Tap 30",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_31",
+   "name": "Wave Tap 31",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_32",
+   "name": "Wave Tap 32",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_33",
+   "name": "Wave Tap 33",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_34",
+   "name": "Wave Tap 34",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_35",
+   "name": "Wave Tap 35",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_36",
+   "name": "Wave Tap 36",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_37",
+   "name": "Wave Tap 37",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_38",
+   "name": "Wave Tap 38",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_39",
+   "name": "Wave Tap 39",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_40",
+   "name": "Wave Tap 40",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_41",
+   "name": "Wave Tap 41",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_42",
+   "name": "Wave Tap 42",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_43",
+   "name": "Wave Tap 43",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_44",
+   "name": "Wave Tap 44",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_45",
+   "name": "Wave Tap 45",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_46",
+   "name": "Wave Tap 46",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_47",
+   "name": "Wave Tap 47",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_48",
+   "name": "Wave Tap 48",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_49",
+   "name": "Wave Tap 49",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_50",
+   "name": "Wave Tap 50",
+   "type": "trigger"
+  },
+  {
+   "key": "wp_51",
+   "name": "Wave Tap 51",
+   "type": "trigger"
+  },
+  {
+   "key": "choke",
+   "name": "Choke",
+   "type": "toggle"
+  },
+  {
+   "key": "star",
+   "name": "In My Crate",
+   "type": "toggle"
+  },
+  {
+   "key": "source_crate",
+   "name": "Source: My Crate",
+   "type": "trigger"
+  },
+  {
+   "key": "preset",
+   "name": "Dig Preset",
+   "type": "stepper"
+  },
+  {
+   "key": "preset_prev",
+   "name": "Dig Preset Prev",
+   "type": "trigger"
+  },
+  {
+   "key": "preset_next",
+   "name": "Dig Preset Next",
+   "type": "trigger"
+  },
+  {
+   "key": "preset_save",
+   "name": "Save Dig Preset",
+   "type": "trigger"
+  },
+  {
+   "key": "preset_del",
+   "name": "Delete Dig Preset",
+   "type": "trigger"
+  },
+  {
+   "key": "source_library",
+   "name": "Source: Library",
+   "type": "trigger"
   }
  ]
 }

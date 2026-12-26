@@ -13,9 +13,9 @@ SANSB = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 SERIFB = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
 MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
-# the MPC draws live text in Titillium Web, so the art and the previews use it too (the family is on the OFL; only rendered here, not shipped)
-TIT = next((f for f in (os.path.expanduser("~/mpc-vst-dx7/fonts/TitilliumWeb-SemiBold.ttf"), os.path.expanduser("~/mpc-vst-plugins-v1/tools/html_art/fonts/TitilliumWeb-SemiBold.ttf"), MONO) if os.path.exists(f)))
-TITB = next((f for f in (os.path.expanduser("~/mpc-vst-airwin2rack/tools/art/fonts/TitilliumWeb-Bold.ttf"), os.path.expanduser("~/mpc-vst-plugins-v1/tools/html_art/fonts/TitilliumWeb-Bold.ttf"), SANSB) if os.path.exists(f)))
+# the MPC draws live text in Titillium Web, so the art and the previews use it too (OFL: tools/fonts/OFL.txt; only rendered here, not shipped with the plugin)
+TIT = next((f for f in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "TitilliumWeb-SemiBold.ttf"), os.path.expanduser("~/mpc-vst-dx7/fonts/TitilliumWeb-SemiBold.ttf"), os.path.expanduser("~/mpc-vst-plugins-v1/tools/html_art/fonts/TitilliumWeb-SemiBold.ttf"), MONO) if os.path.exists(f)))
+TITB = next((f for f in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "TitilliumWeb-Bold.ttf"), os.path.expanduser("~/mpc-vst-airwin2rack/tools/art/fonts/TitilliumWeb-Bold.ttf"), os.path.expanduser("~/mpc-vst-plugins-v1/tools/html_art/fonts/TitilliumWeb-Bold.ttf"), SANSB) if os.path.exists(f)))
 S = 2
 W, H = 1280, 628
 PLATE, EAR, EDGE = (198, 196, 186), (84, 86, 92), (50, 52, 56)                   # putty faceplate, slate side cheeks

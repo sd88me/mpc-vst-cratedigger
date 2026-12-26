@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageChops, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mockup_skin_deck as D
+import sources as SRC
 sys.path.insert(0, os.path.join(HERE, "..", "src", "sdk"))
 
 AMBER, AMBER_DIM = "ffffb042", "ffc87428"
@@ -42,6 +43,19 @@ def warm(im):
     return rgb
 
 
+def bl_dir():
+    """build/blender/parts of the Blender art for the turntable (tools/blender/cd_deck.py), or None: the drawn turntable (tools/mockup_skin_deck.py),
+    which the user prefers (2026-12-23: it matches the crate and the amp). --blender-deck brings the Blender one back."""
+    d = os.path.join(os.path.dirname(HERE), "build", "blender")
+    ok = os.path.exists(os.path.join(d, "parts", "darm_31.png")) and os.path.exists(os.path.join(d, "deck_bg.png")) and "--blender-deck" in sys.argv
+    return d if ok else None
+
+
+def bl_part(name, size=None):
+    im = Image.open(os.path.join(bl_dir(), "parts", name + ".png")).convert("RGBA")
+    return im.resize(size, Image.LANCZOS) if size else im
+
+
 def sprite(box, pad, draw):
     """draw(im, shifted box) on a canvas round box (page coordinates) with pad; returns (1x image, x, y, w, h)."""
     x, y = int(box[0] - pad), int(box[1] - pad)
@@ -49,6 +63,24 @@ def sprite(box, pad, draw):
     with canvas(w, h) as im:
         draw(im, (box[0] - x, box[1] - y, box[2] - x, box[3] - y))
     return warm(im.resize((w, h), Image.LANCZOS)), x, y, w, h
+
+
+BL_KEYS = ("play_pause", "speed_33", "speed_45", "rewind_15", "stop", "forward_15", "transport_sync")
+ARM_REGION = (300, 40, 360, 430)       # where cd_deck.py's arm frames sit on the page
+
+
+def bl_arm_frames():
+    """The 32 Blender arm frames (2x, over the same region of the page), cropped to the union of what they draw: (frames, x, y, w, h) as full_frames."""
+    ims = [bl_part("darm_%02d" % i) for i in range(ARM_FRAMES)]
+    box = None
+    for im in ims:
+        b = im.getchannel("A").getbbox()
+        if b:
+            box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+    x0, y0, x1, y1 = box[0] // 2, box[1] // 2, -(-box[2] // 2), -(-box[3] // 2)
+    w, h = x1 - x0, y1 - y0
+    out = [warm(im.crop((x0 * 2, y0 * 2, x1 * 2, y1 * 2)).resize((w, h), Image.LANCZOS)) for im in ims]
+    return out, ARM_REGION[0] + x0, ARM_REGION[1] + y0, w, h
 
 
 def strip(frames):
@@ -101,6 +133,13 @@ class Deck:
         x, y = int(box[0] - pad), int(box[1] - pad)
         p.kids.append(self.T.entry(param, "dk_" + nm, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (x, y, w, h), remap=self.T.P(param), focus="Yes"))
 
+    @staticmethod
+    def reset_draw(im, b, on):
+        if bl_dir():
+            im.alpha_composite(bl_part("dreset_%s" % ("down" if on else "up"), im.size))
+        else:
+            D.reset_button(im, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, pressed=on)
+
     def tap(self, p, param, box, draw=None, pad=6, name=None):
         """A tap area (an arrow, a divider tab): one image, or none."""
         nm = name or param
@@ -116,7 +155,34 @@ class Deck:
 
     def deck_key(self, p, k):
         toggle = k in ("speed_33", "speed_45", "transport_sync", "skin", "pitch_x2")
+        if bl_dir() and k in BL_KEYS:
+            self.key(p, k, D.DECK_KEYS[k], lambda im, b, on: self.bl_key_draw(im, b, k, on, toggle), toggle=toggle)
+            return
         self.key(p, k, D.DECK_KEYS[k], lambda im, b, on: D.deck_key(im, k, lit=on and toggle, pressed=on and not toggle, box=b), toggle=toggle)
+
+    def bl_key_draw(self, im, b, k, on, toggle):
+        """The Blender cap (cd_deck.py, up / pressed / lit) with its legend drawn on it."""
+        state = ("lit" if on else "up") if toggle else ("down" if on else "up")
+        if not os.path.exists(os.path.join(bl_dir(), "parts", "dkey_%s_%s.png" % (k, state))):
+            state = "up"
+        im.alpha_composite(bl_part("dkey_%s_%s" % (k, state), im.size))
+        d = ImageDraw.Draw(im, "RGBA")
+        dy = 1.2 if state == "down" else 0.0
+        x0, y0, x1, y1 = b
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2 + dy
+        if k == "play_pause":
+            D.text(im, (x0 + 10, y1 - 15 + dy), "START \u00b7 STOP", 11, (36, 36, 34), anchor="lm", spacing=0.4)
+        elif k in ("speed_33", "speed_45"):
+            D.text(im, (x0 + 7, cy + 1), {"speed_33": "33", "speed_45": "45"}[k], max(7.5, (y1 - y0) * 0.42), (36, 36, 34), anchor="lm")
+        elif k == "transport_sync":
+            D.text(im, (x0 + 9, y0 + 17 + dy), "SYNC", 13, (36, 36, 34), anchor="lm", spacing=0.3)
+            D.text(im, (x0 + 9, y1 - 13 + dy), "WAIT MPC", 7, (70, 70, 66), anchor="lm", spacing=0.6)
+        elif k in ("rewind_15", "forward_15"):
+            a = "ll" if k == "rewind_15" else "rr"
+            for i, ch in enumerate(a):
+                D.tri(d, cx + (i - 0.5) * 13 * 0.85, cy - 1, 13, ch, (232, 226, 210))
+        elif k == "stop":
+            d.rectangle(D.B((cx - 6, cy - 7, cx + 6, cy + 5)), fill=(232, 226, 210))
 
     def black_arrow(self, p, param, box, direction):
         self.tap(p, param, box, lambda im, b: D.key(im, b, "black", None, 11, arrow=direction), name="arrow_%s_%dx%d" % (direction, box[2] - box[0], box[3] - box[1]))
@@ -139,10 +205,17 @@ class Deck:
         p.kids.append(self.T.entry(param, "dk_" + nm, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (cx - size / 2, cy - size / 2, size, size),
                                    remap=self.T.P(param), focus="Yes"))
 
+    @staticmethod
+    def cap_draw(im, b):
+        if bl_dir():
+            im.alpha_composite(bl_part("dpitchcap", im.size))
+        else:
+            D.fader_cap(im, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+
     def pitch_fader(self, p):
         T = self.T
         if "pitch" not in self.made:
-            cap = sprite((588 - 21, 400 - 12, 588 + 21, 400 + 12), 8, lambda im, b: D.fader_cap(im, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2))[0]
+            cap = sprite((588 - 21, 400 - 12, 588 + 21, 400 + 12), 8, self.cap_draw)[0]
             self.made["pitch"] = self.save(cap, "pitch_cap.png")
             T.add_def("dk_pitch", T.component([T.entry("fader", "Slider", {"version": 4, "sliderType": "TrackAndThumb", "direction": "Vertical",
                                                                          "thumbImage": self.made["pitch"], "thumbTrackVisible": False, "revealedImage": "",
@@ -158,7 +231,7 @@ class Deck:
         h = int(y1 - y0 + 20)    # the cap (40 tall with its shadow) travels the bounds less its height: centre y0 + 10 .. y1 - 10
         nm = "dk_fader%d" % h
         if nm not in self.made:
-            cap = sprite((588 - 21, 400 - 12, 588 + 21, 400 + 12), 8, lambda im, b: D.fader_cap(im, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2))[0]
+            cap = sprite((588 - 21, 400 - 12, 588 + 21, 400 + 12), 8, self.cap_draw)[0]
             img = self.made.get("pitch") or self.save(cap, "pitch_cap.png")
             self.made["pitch"] = img
             T.add_def(nm, T.component([T.entry("fader", "Slider", {"version": 4, "sliderType": "TrackAndThumb", "direction": "Vertical",
@@ -190,7 +263,10 @@ class Deck:
                 return (lo + hi) / 2
             radii = [D.R_VINYL - 9 - (D.R_VINYL - 9 - (D.R_LABEL + 18)) * i / (ARM_FRAMES - 1) for i in range(ARM_FRAMES)]
             rots = [rot_for(r) for r in radii]
-            self.made["arm"] = full_frames([lambda im, r=r: D.arm_parts(im, r) for r in rots])
+            if bl_dir():
+                self.made["arm"] = bl_arm_frames()
+            else:
+                self.made["arm"] = full_frames([lambda im, r=r: D.arm_parts(im, r) for r in rots])
         frames, x, y, w, h = self.made["arm"]
         # a knob, not a picture: drag it (up: towards the label) and the needle drops there (CrateDiggerPlugin.cpp, armMoved)
         img = self.save(strip(frames), "arm.png")
@@ -325,7 +401,7 @@ class Deck:
         self.arm(p)
         self.pitch_led(p)      # under the fader, so a touch there still moves the fader
         self.pitch_fader(p)
-        self.key(p, "pitch_reset", (528, 528, 546, 546), lambda im, b, on: D.reset_button(im, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, pressed=on), pad=6)
+        self.key(p, "pitch_reset", (528, 528, 546, 546), lambda im, b, on: self.reset_draw(im, b, on), pad=6)
         for k in D.DECK_KEYS:
             self.deck_key(p, k)
 
@@ -388,12 +464,15 @@ class Deck:
         D.divider_tab(im, 664, 784, 12, "PAGE", "l", seed=71)
         D.divider_tab(im, 880, 1016, 16, "", seed=72)
         D.divider_tab(im, 1112, 1232, 12, "PAGE", "r", seed=73)
+        D.divider_tab(im, 1030, 1098, 16, "", seed=75)      # the star: behind the sleeves like the others
         D.sleeves(im)
         D.crate_front(im)
         self.deck_parts(p)
         self.crate_parts(p, "search", with_amp=True)
+        self.brand_stamp(im, 1122, 490, h=17)     # over the amp's POWER lamp
         self.tap(p, "page_prev", (664, 12, 784, 62))
         self.tap(p, "page_next", (1112, 12, 1232, 62))
+        self.star(p, (1034, 18, 1094, 60), (222, 122, 22), (96, 74, 46), "paper")
         p.lcd_text("page", 884, 33, 128, size=14, h=24, just=CEN, handle="Text", colour=INK)
         for i in range(8):
             rk, w, h = self.row_def(light=D.SLEEVES[i][3] == D.CREAM)
@@ -410,50 +489,192 @@ class Deck:
         D.wall(im)
         D.deck(im)
         D.filters_console(im)
+        self.brand_stamp(im, 1238, 13, h=17)
         for i, (num, name, value, v) in enumerate(D.FILTERS):
             cx = D.FILTER_X[i]
             key = name.lower()
             # two lines tall: the MPC wraps a value that is too wide for one (FOLK, WORLD, & COUNTRY) instead of cutting it short
-            p.lcd_text(key, cx - 56, 118, 112, size=17, h=64, just=CEN, handle="Text", colour=AMBER)
+            p.lcd_text(key, cx - 56, 98, 112, size=19, h=72, just=CEN, handle="Text", colour=AMBER)
             self.fader(p, key, cx, D.FADER_Y0, D.FADER_Y1)   # up the list: the fader's top is the list's end
-            self.black_arrow(p, key + "_next", (cx - 44, 180, cx + 44, 226), "u")
-            self.black_arrow(p, key + "_prev", (cx - 44, 472, cx + 44, 518), "d")
+            self.black_arrow(p, key + "_next", (cx - 50, 160, cx + 50, 208), "u")
+            self.black_arrow(p, key + "_prev", (cx - 50, 442, cx + 50, 490), "d")
         self.deck_parts(p)
         self.crate_parts(p, "search")
+        # the dig presets: pick, save, delete (a second tap confirms)
+        self.black_arrow(p, "preset_prev", (660, 514, 716, 558), "l")
+        self.black_arrow(p, "preset_next", (1010, 514, 1066, 558), "r")
+        x0, y0, x1, y1 = D.PRESET_VFD
+        p.lcd_text("preset", x0 + 8, (y0 + y1) / 2, x1 - x0 - 16, size=17, h=26, just=CEN, handle="Text", colour=AMBER)
+        self.key(p, "preset_save", (1074, 514, 1156, 558), self.dkey("silver", "SAVE", 13), name="preset_save")
+        self.key(p, "preset_del", (1162, 514, 1244, 558), self.dkey("silver", "DELETE", 13), name="preset_del")
+        D.LIVE = True
+        return p, im
+
+    # ---- SAMPLE ---------------------------------------------------------------------------------------------------------------------------------
+    PAD_XS = [730, 878, 1026, 1174]
+    PAD_ROWS = [249, 378]
+
+    @staticmethod
+    def brand_stamp(im, x_right, cy, h=26):
+        """The SD88ME mark, a rule and the Crate Digger sigil, engraved into the console's face (ends at x_right)."""
+        import io, cairosvg
+        def load(name, px, fix=None):
+            t = open(os.path.join(HERE, "brand", name)).read()
+            if fix: t = fix(t)
+            g = Image.open(io.BytesIO(cairosvg.svg2png(bytestring=t.encode(), output_width=int(px * D.S * 4)))).convert("RGBA")
+            g = g.crop(g.getchannel("A").getbbox())
+            return g
+        def put(g, cx, cy_, px):
+            k = px * D.S / max(g.size)
+            g = g.resize((max(1, int(g.width * k)), max(1, int(g.height * k))), Image.LANCZOS)
+            a = g.getchannel("A")
+            x, y = int(cx * D.S - g.width / 2), int(cy_ * D.S - g.height / 2)
+            lip = Image.new("RGBA", g.size, (255, 250, 236, 110)); lip.putalpha(a.point(lambda v: v * 110 // 255))
+            ink = Image.new("RGBA", g.size, (54, 46, 36, 235)); ink.putalpha(a.point(lambda v: v * 235 // 255))
+            im.alpha_composite(lip, (x, y + int(0.9 * D.S)))
+            im.alpha_composite(ink, (x, y))
+        sig = load("sigil-crate-digger-cream.svg", h, lambda t: t.replace('stroke-width="1.1"', 'stroke-width="2.4"'))
+        mark = load("mark-large-cream.svg", h)
+        xs = x_right - h * 0.5
+        put(sig, xs, cy, h * 0.92)
+        d = ImageDraw.Draw(im, "RGBA")
+        xr = xs - h * 0.5 - 7
+        d.line(D.B((xr, cy - h * 0.5, xr, cy + h * 0.5)), fill=(54, 46, 36, 220), width=D.s(1.2))
+        put(mark, xr - 7 - h * 0.5, cy, h)
+
+    def star(self, p, box, lit, dim, name):
+        """The star: the record is in the crate (filled) or not (an outline). The whole box takes the touch."""
+        def draw(im, b, on):
+            d = ImageDraw.Draw(im, "RGBA")
+            d.rectangle(D.B(b), fill=(0, 0, 0, 4))
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            pts = [((cx + r * math.cos(a)) * D.S, (cy + 1 + r * math.sin(a)) * D.S) for a, r in ((-math.pi / 2 + i * math.pi / 5, 14 if i % 2 == 0 else 6) for i in range(10))]
+            if on: d.polygon(pts, fill=tuple(lit) + (255,))
+            d.line(pts + pts[:2], fill=(tuple(lit) if on else tuple(dim)) + (255,), width=D.s(1.6), joint="curve")
+        self.key(p, "star", box, draw, pad=0, toggle=True, name="star_" + name)
+
+    def dkey(self, style, label, size=11, toggle=False, alt=None):
+        def draw(im, b, on):
+            lab = alt[1 if on else 0] if alt else label
+            D.key(im, b, style, lab, size, lamp=on if toggle else None, r=4)
+            if on and not toggle:
+                ImageDraw.Draw(im, "RGBA").rounded_rectangle(D.B((b[0] + 1, b[1] + 1, b[2] - 1, b[3] - 3)), D.s(4), fill=(0, 0, 0, 60))
+        return draw
+
+    def page_sample(self):
+        T = self.T
+        p = T.Page("SAMPLE", 3)
+        D.LIVE = False
+        im = Image.new("RGBA", (D.W * D.S, D.H * D.S), (20, 18, 17, 255))
+        D.wall(im)
+        D.deck(im)
+        D.console(im, "CRATE DIGGER  \u00b7  SAMPLE CUTTER", top=-10)     # the face fills the full height: no lid edge
+        self.brand_stamp(im, 1238, 13, h=17)
+        D.vfd_panel(im, (656, 25, 1248, 161), screws=False)
+        for txt, y in (("NOW", 41), ("EDIT", 62)):
+            D.text(im, (668, y), txt, 8, D.AMBER_DIM, anchor="lm", spacing=1)
+        p.lcd_text("now_playing", 704, 41, 474, size=16, h=22, colour=AMBER)
+        p.lcd_text("sel_info", 704, 62, 474, size=16, h=22, colour=AMBER)
+        self.star(p, (1188, 29, 1244, 75), D.AMBER, D.AMBER_DIM, "vfd")
+        p.WAVE = (692, 77, 5, 78, 104)
+        p.wave(ink=[(122, 72, 26), (236, 150, 52), (255, 228, 160)], strip=20, tag="_dk")
+        for cx, (param, lab) in zip([716 + i * 118 for i in range(5)], [("nudge_bar_back", "<< BAR"), ("nudge_beat_back", "< BEAT"), ("set_here", "SET HERE"), ("nudge_beat_fwd", "BEAT >"), ("nudge_bar_fwd", "BAR >")]):
+            self.key(p, param, (cx - 56, 166, cx + 56, 192), self.dkey("silver" if param == "set_here" else "black", lab, 11), name=param)
+        have_pads = os.path.exists(os.path.join(T.BLDIR, "pad_up.webp")) and "--no-blender" not in sys.argv
+        lamp = Image.new("RGBA", (80, 160), (0, 0, 0, 0))      # the export lamps, amber as on the keys
+        ld = ImageDraw.Draw(lamp)
+        ld.ellipse([26, 26, 54, 54], fill=(70, 40, 20, 255), outline=(18, 12, 8, 255), width=4)
+        ld.ellipse([14, 94, 66, 146], fill=(255, 150, 40, 70))
+        ld.ellipse([26, 106, 54, 134], fill=(255, 184, 72, 255), outline=(60, 32, 10, 255), width=4)
+        lamp = self.save(lamp.resize((20, 40), Image.LANCZOS), "sample_lamp.png")
+        for i in range(8):
+            cx, cy = self.PAD_XS[i % 4], self.PAD_ROWS[i // 4]
+            D.soft_shadow(im, (cx - 52, cy - 52, cx + 52, cy + 52), 7, off=(1, 2), blur=3, alpha=150)
+            D.grad(im, (cx - 52, cy - 52, cx + 52, cy + 52), (10, 9, 9), (30, 28, 26), r=7)
+            ImageDraw.Draw(im, "RGBA").rounded_rectangle(D.B((cx - 52, cy - 52, cx + 52, cy + 52)), D.s(7), outline=(0, 0, 0, 220), width=D.s(1))
+            D.vfd_panel(im, (cx - 70, cy + 55, cx + 70, cy + 73), screws=False)
+            if have_pads:
+                p.pad("pad_%d" % (i + 1), str(i + 1), None, cx, cy, sel_index=i, size=96, tag="_dk")
+            else:
+                self.key(p, "pad_%d" % (i + 1), (cx - 38, cy - 38, cx + 38, cy + 38), self.dkey("silver", str(i + 1), 24), name="pad_%d" % (i + 1))
+            p.lcd_text("pad_info_%d" % (i + 1), cx - 66, cy + 64, 116, size=12, h=16, just=CEN, colour=AMBER)
+            p.lamp("exp_%d" % (i + 1), cx + 59, cy + 64, strip=lamp)
+        for cx, (param, cap) in zip(self.PAD_XS[:3], [("pad_len", "LENGTH"), ("quantize", "START ON"), ("pad_mode", "MODE")]):
+            D.knob(im, cx - 40, 487, 17, 0.0, body=False, ink=(54, 46, 36))
+            self.knob(p, param, cx - 40, 487, 17)
+            D.engraved(im, (cx + 30, 467), cap, 9)
+            D.vfd_panel(im, (cx - 9, 477, cx + 70, 503), screws=False)
+            p.lcd_text(param, cx - 5, 490, 71, size=14, h=20, just=CEN, handle="Text", colour=AMBER)
+        cx = self.PAD_XS[3]      # the selected pad's note, and LEARN right under it
+        D.vfd_panel(im, (cx - 70, 456, cx + 70, 484), screws=False)
+        p.lcd_text("base_note", cx - 66, 470, 132, size=16, h=24, just=CEN, handle="Text", colour=AMBER)
+        self.key(p, "learn", (cx - 70, 487, cx + 70, 514), self.dkey("silver", "LEARN", 11), name="learn")
+        # one row of six: what works on the whole record, then what works on the selected pad
+        for x0, cap, keys in ((660, "WHOLE RECORD", [("dig", "CHOP", "red", False, None), ("auto_dig", "AUTO CHOP", "silver", True, None),
+                                                     ("tempo_lock", "BPM SYNC", "silver", True, None), ("choke", "CHOKE", "silver", True, None)]),
+                              (1055, "SELECTED PAD", [("reroll", "RE-ROLL", "silver", False, None), ("exp_pad", "", "silver", True, ("DISABLED", "ENABLED"))])):
+            w = len(keys) * 97 - 5
+            D.engraved(im, (x0 + w / 2, 522), cap, 8)
+            d = ImageDraw.Draw(im, "RGBA")
+            for xa, xb in ((x0, x0 + w / 2 - 50), (x0 + w / 2 + 50, x0 + w)):
+                d.line(D.B((xa, 522, xb, 522)), fill=(54, 46, 36, 170), width=D.s(1))
+            for k, (param, lab, style, tog, alt) in enumerate(keys):
+                self.key(p, param, (x0 + k * 97, 530, x0 + k * 97 + 92, 561), self.dkey(style, lab, 11, tog, alt), toggle=tog, name=param)
+        x0, y0, x1, y1 = D.STATUS_BOX
+        D.vfd_panel(im, D.STATUS_BOX, screws=False)
+        p.lcd_text("sample_status", x0 + 18, (y0 + y1) / 2, x1 - x0 - 30, size=18, h=30, colour=AMBER)
+        self.key(p, "export", D.SEARCH_BOX, lambda m, b, on: (D.key(m, b, "red", "EXPORT", 18, r=5)), name="export")
+        self.deck_parts(p)
         D.LIVE = True
         return p, im
 
     def page_find(self):
         T = self.T
-        p = T.Page("FIND", 2)
+        p = T.Page("SOURCES", 2)
         D.LIVE = False
         im = Image.new("RGBA", (D.W * D.S, D.H * D.S), (20, 18, 17, 255))
         D.wall(im)
         D.deck(im)
-        D.find_console(im)
-        for name, param, box in D.FIND_SRC:   # the input selector: the lit key is the source
-            self.key(p, param, box, lambda m, b, on, name=name: self.source_key(m, b, name, on), toggle=True)
-        for i, (x0, x1) in enumerate(D.FIND_COLS):   # the source's column on the display glows (source: 0 DISCOGS, 1 CHANNEL, 2 YOUTUBE)
-            src = (0, 2, 1)[i]
-            lit = Image.new("RGBA", (x1 - x0 + 8, D.FIND_VFD[3] - D.FIND_VFD[1] - 12), (0, 0, 0, 0))
-            ImageDraw.Draw(lit).rounded_rectangle((0, 0, lit.width - 1, lit.height - 1), 3, fill=(255, 150, 40, 34), outline=(255, 176, 66, 110))
-            p.kids.append(T.entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": self.save(lit, "srclit_%d.png" % i)},
-                                  "%d %d %d %d" % (x0 - 4, D.FIND_VFD[1] + 6, lit.width, lit.height), ind=["IndexedEnabling/%d/3/%s" % (src, T.P("source"))]))
-        for j, key in enumerate(("genre", "style", "decade", "country")):
-            p.lcd_text(key, 736, 138 + j * 20, 104, size=13, h=20, handle="Text", colour=AMBER)
-        p.lcd_text("music", 878, 140, 152, size=18, h=28, just=CEN, handle="Text", colour=AMBER)
-        for cx, cap, key in D.FIND_FADERS:   # the readout straight above its fader
-            p.lcd_text(key, cx - 48, 190, 96, size=18, h=28, just=CEN, handle="Text", colour=AMBER)
-            self.fader(p, key, cx, *D.FIND_FADER_Y)
-        p.lcd_text("channel", 1070, 148, 172, size=14, h=24, handle="Text", colour=AMBER)
-        for cx, cap, key in D.FIND_KNOBS:
-            self.knob(p, key, cx, 312, 38)
-            self.black_arrow(p, key + "_prev", (cx - 58, 362, cx - 3, 406), "l")
-            self.black_arrow(p, key + "_next", (cx + 3, 362, cx + 58, 406), "r")
-        self.key(p, "music_btn", D.FIND_MUSIC, lambda m, b, on: self.music_key(m, b, on), toggle=True)
+        D.sources_console(im)
+        self.brand_stamp(im, 1238, 13, h=17)
+
+        def art(w, h, draw):          # a picture drawn at the art's scale
+            a = Image.new("RGBA", (w * D.S, h * D.S), (0, 0, 0, 0))
+            draw(a)
+            return a.resize((w, h), Image.LANCZOS)
+
+        def show(name, img, x, y, src):
+            p.kids.append(T.entry(name, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img[0]}, "%d %d %d %d" % (x, y, *img[1]), ind=SRC.when(T, src)))
+
+        for (name, param), (x0, x1) in zip(SRC.KEYS, D.SRC_BOX):   # the input selector: the lit key is the source
+            self.key(p, param, (x0, D.SRC_Y[0], x1, D.SRC_Y[1]), lambda m, b, on, name=name: self.source_key(m, b, name, on), toggle=True)
+        for x, cap, key in D.SRC_FILTERS:
+            p.lcd_text(key, x, 196, 146 if x < 1100 else 138, size=14, h=20, handle="Text", colour=AMBER)
+        shade = (self.save(Image.new("RGBA", (576, 38), (16, 8, 6, 165)), "src_shade.png"), (576, 38))
+        shade1 = (self.save(Image.new("RGBA", (142, 38), (16, 8, 6, 165)), "src_shade1.png"), (142, 38))
+        lamp = (self.save(art(20, 20, lambda a: (D.circle(ImageDraw.Draw(a, "RGBA"), (10, 10), 8, fill=(255, 150, 40, 80)),
+                                                 D.circle(ImageDraw.Draw(a, "RGBA"), (10, 10), 4.2, fill=(255, 190, 80), outline=(60, 32, 10)))), "src_lamp.png"), (20, 20))
+        for src, (what, uses) in SRC.INFO.items():      # what the source is, the settings it uses; the others go dim
+            txt = art(576, 52, lambda a: (D.text(a, (8, 16), what, 18, D.AMBER, anchor="lm"), D.text(a, (8, 40), uses, 11, D.AMBER_DIM, anchor="lm", spacing=0.6)))
+            show("info %d" % src, (self.save(txt, "src_info_%d.png" % src), (576, 52)), 664, 114, src)
+            if src not in SRC.FILTERS:
+                show("dim %d" % src, shade, 664, 170, src)
+            elif src in SRC.NO_COUNTRY:
+                show("dim %d" % src, shade1, 1096, 170, src)
+            for group, used in SRC.USED.items():
+                if src in used:
+                    show("%s %d" % (group, src), lamp, round(D.SRC_LAMPS[group][0]) - 10, D.SRC_LAMPS[group][1] - 10, src)
         x0, y0, x1, y1 = D.FIND_TEXT
-        p.lcd_text("query", x0 + 60, (y0 + y1) / 2, x1 - x0 - 130, size=22, h=34, colour=AMBER)
+        p.lcd_text("query", x0 + 20, (y0 + y1) / 2, x1 - x0 - 100, size=22, h=34, colour=AMBER)
         self.tap(p, "keys", D.FIND_TEXT, pad=0, name="type_panel")   # the text panel is the key: tap to type
+        for cx, cap, key in D.SRC_FADERS:                          # the readout straight above its fader
+            p.lcd_text(key, cx - 46, 337, 92, size=14, h=22, just=CEN, handle="Text", colour=AMBER)
+            self.fader(p, key, cx, *D.SRC_FADER_Y)
+        self.key(p, "music_btn", D.SRC_MUSIC, lambda m, b, on: self.music_key(m, b, on), toggle=True)
+        p.lcd_text("channel", 1080, 337, 157, size=13, h=22, just=CEN, handle="Text", colour=AMBER)
+        self.knob(p, "channel", *D.SRC_KNOB)
+        self.black_arrow(p, "channel_prev", (1084, 462, 1152, 506), "l")
+        self.black_arrow(p, "channel_next", (1164, 462, 1232, 506), "r")
         self.key(p, "skin", D.SKIN_BOX, lambda m, b, on: D.deck_key(m, "skin", lit=on, box=b), toggle=True)
         self.deck_parts(p)
         self.crate_parts(p, "find_search")
@@ -465,13 +686,13 @@ class Deck:
     def music_key(im, b, on):
         """MUSIC ONLY: a silver key level with the length knobs, its lamp at the corner."""
         D.key(im, b, "silver", None, lamp=on)
-        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), "MUSIC ONLY", 13, (36, 36, 34), spacing=1.0)
+        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), "MUSIC ONLY", 12, (36, 36, 34), spacing=0.8)
 
     @staticmethod
     def source_key(im, b, name, on):
         """An amp's input selector key: silver, its name, an amber lamp lit when it is the source."""
         D.key(im, b, "silver", None, lamp=on)
-        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 - 1), name, 15, (36, 36, 34), spacing=1.2)
+        D.text(im, ((b[0] + b[2]) / 2 - 6, (b[1] + b[3]) / 2 + 3), name, 13, (36, 36, 34), spacing=0.8)
 
     @staticmethod
     def black_text_key(im, b, label, pressed):
@@ -510,15 +731,29 @@ def q_proxies(T, p, keys):
             p.kids.insert(0, T.entry("q " + k, "dk_qproxy", {"version": 1, "handleName": "Data"}, "0 0 2 2", remap=T.P(k), focus="Yes"))
 
 
+def bl_left(bg):
+    """The turntable from the Blender art (cd_deck.py) over the left of the page (the plinth ends at x = 612), with the plinth's shadow on what is right of it."""
+    left = warm(Image.open(os.path.join(bl_dir(), "deck_bg.png")).convert("RGBA").resize((1280, 628), Image.LANCZOS)).convert("RGB").crop((0, 0, D.PLINTH_X, 628))
+    out = bg.convert("RGB")
+    sh = Image.new("RGBA", (22, 628), (0, 0, 0, 0))
+    for x in range(22):
+        ImageDraw.Draw(sh).line([(x, 0), (x, 628)], fill=(0, 0, 0, int(120 * (1 - x / 22.0) ** 2)))
+    out.paste(left, (0, 0))
+    out.paste(sh.convert("RGB"), (D.PLINTH_X, 0), sh)
+    return out
+
+
 def build(T, sampler_pages=()):
     """The deck pages: [(page, background file name)], in tab order."""
     dk = Deck(T)
     T.save(Image.new("RGBA", (8, 8), (0, 0, 0, 0)), CLEAR)
     T.save(Image.new("RGBA", (8, 8), (0, 0, 0, 4)), TOUCH)
     out = []
-    for fn in (dk.page_play, dk.page_filters, dk.page_find):
+    for fn in (dk.page_play, dk.page_filters, dk.page_find, dk.page_sample):
         p, im = fn()
         bg = D.finish(im.resize((D.W, D.H), Image.LANCZOS))
+        if bl_dir():
+            bg = bl_left(bg)
         if not out:
             dk.label_mask(bg)   # the deck is the same on every tab: one mask
         out.append((p, T.save(bg, "dk_bg_%s.png" % p.name.lower())))
@@ -577,6 +812,8 @@ def preview(T, deck):
             x, y, w, h = [float(v) for v in e["bounds"]["bounds"].split()]
             if any(kb in i for i in e["bounds"].get("additionalInvalidatingHandles", [])):
                 continue                                           # the popup keyboard: hidden
+            if T.hidden(e):
+                continue
             rp = e["handle remapping"]["map"][0]["value"] if e["handle remapping"]["map"] else ""
             key = T.LOCK[int(rp.split()[1])] if rp else ""
             if cd["type"] == "Image" and cd["name"].startswith("art "):
@@ -599,7 +836,7 @@ def preview(T, deck):
                     sd, dd = sub["componentData"], sub["componentData"]["data"]
                     sx, sy, sw, sh = [float(v) for v in sub["bounds"]["bounds"].split()]
                     if sd["type"] == "Button":
-                        lit = key in ("speed_33", "transport_sync", "skin", "source_youtube", "result_1")
+                        lit = key in ("speed_33", "transport_sync", "skin", "source_library", "result_1")
                         paste(dd["onImage"] if lit else dd["offImage"], x + sx, y + sy, sw, sh)
                     elif sd["type"] == "Knob" and "filmStrip" in dd:
                         paste(dd["filmStrip"], x + sx, y + sy, sw, sh, 40 if key == "gain" else 5 if key == "arm" else 22, dd["numFrames"])

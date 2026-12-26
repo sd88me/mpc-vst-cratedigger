@@ -58,6 +58,7 @@ fi
 for c in "$NEW/channels.txt" "$NEW/cratedigger/channels.txt" "/sdcard/vst/cratedigger/channels.txt"; do
     if [ -f "$c" ]; then cp "$c" "$STAGE/channels.txt"; echo "kept your channels.txt from $c"; break; fi
 done
+if [ -f "$NEW/library.txt" ]; then cp "$NEW/library.txt" "$STAGE/library.txt"; echo "kept your library.txt"; fi
 if [ -f "$NEW/discogs_token.txt" ]; then cp "$NEW/discogs_token.txt" "$STAGE/discogs_token.txt"; echo "kept your discogs_token.txt"; fi
 if [ -f "$NEW/cratedigger-skin.txt" ]; then cp "$NEW/cratedigger-skin.txt" "$STAGE/cratedigger-skin.txt"; echo "kept your look setting"; fi
 if [ -e "$NEW" ]; then mv "$NEW" "$OLD"; fi

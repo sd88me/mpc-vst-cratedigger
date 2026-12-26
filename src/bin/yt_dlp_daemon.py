@@ -1200,7 +1200,7 @@ class CrateDigSession:
         self.filter_style = ""
         self.filter_decade = ""
         self.filter_country = ""
-        self.filter_query = ""     # FIND tab text: Discogs "q", a channel title filter, or the YouTube search itself
+        self.filter_query = ""     # SOURCES tab text: Discogs "q", a channel title filter, or the YouTube search itself
         self.source = "discogs"    # discogs | channel | youtube
         self.min_len = 0           # YOUTUBE tab, seconds (0 = any): the length window for channel and YouTube picks
         self.max_len = 0
@@ -1687,7 +1687,7 @@ def discogs_search(session: CrateDigSession, count_text: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# YouTube sources for the FIND tab (the filter JSON's "source"). Originally contributed as "Channel Digger" (PR #21); the
+# YouTube sources for the SOURCES tab (the filter JSON's "source"). Originally contributed as "Channel Digger" (PR #21); the
 # plugin now reads channels.txt itself and sends the chosen entry as "channel".
 #   channel: random uploads from one channel or playlist (a typed query narrows them to titles containing every word)
 #   youtube: a plain YouTube search for the typed text

@@ -2,49 +2,58 @@
 
 💬 Questions or feedback? Join the [Open MPC Discord](https://discord.gg/sRRysZSgu3).
 
-**Crate Digger** is a plugin instrument for Akai MPC standalone devices that digs for records and plays them into an MPC track. Pick a genre,
-style, decade, region and country, and it finds random releases on Discogs, then streams a playable version (usually from YouTube) so you can
-audition and resample them. It can also search YouTube for text you type, or pick uploads from your own YouTube channels and playlists.
+**Crate Digger** is a plugin instrument for Akai MPC standalone devices. It digs for records, chops them into eight pads, and exports the chops
+as a drum kit. Pick a genre, style, decade, region and country and it finds random releases on Discogs, then streams a playable version (usually
+from YouTube). It can also search YouTube, dig through YouTube channels, play your own music files, and keep the records you star.
 
-It has two looks, switched with one key: a **vintage sampler** (a green LCD that shows what is playing, the status, the time and your filters,
-big knobs and keys, a GAIN fader and a stereo level meter) and a **deck** (a turntable, a record crate and an amp; see [Deck look](#deck-look)).
-Everything is reachable from the Q-Links.
-
-![PLAY](docs/screenshots/play.png)
+![PLAY](docs/screenshots/deck-play.png)
 
 ## Features
-- **Three pages.** PLAY (transport and the results), FILTERS (five knobs: genre, style, decade, region, country, each over its own column on the LCD) and FIND
-  (source, text search, YouTube length filters, channels, popup keyboard).
-- **Results:** up to 16 per search in a paged 2 x 4 list; tap a row to play it. Discogs links to videos YouTube has removed are left out of the
-  results. A result that still cannot play says why in STATUS (private video, copyright, region blocked, ...); tap another row.
-- **Transport:** play / pause, stop, 15 s back and forward, and a **SYNC** key for resampling: with it on a tapped result loads and waits, silent,
-  until you press Play on the MPC; the MPC's Stop pauses it.
-- **Sources (FIND):** DISCOGS (the filters, plus optional text), YOUTUBE (search for the text; set a minimum and maximum length; MUSIC ONLY), and
-  CHANNEL (random uploads from a channel or playlist you list in `channels.txt`).
-- **GAIN and LEVEL:** a horizontal gain fader and a stereo level meter on every page.
-- **Saved with your project:** the filters, source, lengths, gain and the typed text come back when you reopen it. Projects saved with Crate Digger
-  1.x still load.
 
-![FILTERS](docs/screenshots/filters.png)
-![FIND](docs/screenshots/find.png)
+### Sources
+- **DISCOGS:** the filters, plus optional text.
+- **YOUTUBE:** search for the text you type; set a minimum and maximum length; MUSIC ONLY.
+- **CHANNEL:** uploads from a channel or playlist you list in `channels.txt`.
+- **LIBRARY:** your own music files on the MPC's internal storage, SD card or USB drives. The filters work on it, except country.
+- **MY CRATE:** the records you starred, with their pads. Your crate is shared by all your projects.
 
-## Deck look
-A second look, switched with **DECK LOOK** (top of every sampler page; on the deck it is on FIND). It applies to every Crate Digger on the MPC
-and stays until you switch back.
+![SOURCES](docs/screenshots/deck-sources.png)
 
-![Deck: PLAY](docs/screenshots/deck-play.png)
+### Filters and presets
+- A fader with up / down keys for genre, style, decade, region and country.
+- **54 dig presets**, and you can save your own. They're also in the MPC's PRESET menu.
 
-- **A turntable.** The record's label is a display (status, what is playing, the time) with the cover shown as dots behind its glass.
-  The record turns while it plays (64-bit MPCs; on 32-bit ones it stays still to save CPU), and the strobe lamp lights the platter's dots.
-- **The tonearm follows the track; drag it to move.** Drag it up towards the label to go forward, down to go back: the needle drops where you let go.
-- **A real pitch fader** (+-8 %, RESET, a centre click and a green light at 0) and **33 / 45**: the track plays faster or slower, pitch and tempo together, as a turntable does.
-- **The crate** holds the results as an assortment of sleeves (text coloured to stay readable on each), with PAGE tabs; an amp in front of it has the VU meters, GAIN, the search status and SEARCH.
-- **FILTERS and FIND** are consoles that match the amp: a fader with up / down keys for each filter, the source keys and the length faders.
-- **Q-Links on PLAY:** pitch, gain, the results page and the tonearm (turn it to move through the track), then the transport. The deck draws no
-  Q-Link frame.
+![FILTERS](docs/screenshots/deck-filters.png)
 
-![Deck: FILTERS](docs/screenshots/deck-filters.png)
-![Deck: FIND](docs/screenshots/deck-find.png)
+### Play
+- Up to 16 results a search, as sleeves in a crate: tap one to play it. If a result can't play, the status says why; tap another.
+- **The turntable:** drag the tonearm to move through the track; pitch fader (+-8 %) and 33 / 45. The record turns while it plays on 64-bit
+  MPCs; on 32-bit ones it stays still to save CPU.
+- **SYNC**, for resampling: a tapped result loads and waits, silent, until you press Play on the MPC.
+
+### Sample
+- **BPM and key** are detected automatically, and **AUTO CHOP** cuts eight pads: loops, a melodic part, a full mix, a drum break and a wild card.
+- Play them from the screen or the MPC's pads. **LEARN** puts a chop on any pad or key.
+- For each pad: nudge by beat or bar, SET HERE, RE-ROLL, LENGTH (half a bar to 8 bars), START ON (off, beat or bar), MODE (one shot, hold or loop),
+  ENABLED.
+- For the whole record: CHOKE (each pad cuts off the last) and BPM SYNC (pads follow the project's tempo; pitch follows too).
+- **EXPORT** writes WAV files and a drum kit to `MPC Documents/CrateDigger`.
+
+![SAMPLE](docs/screenshots/deck-sample.png)
+
+### From a record to a drum kit (MPC OS 3.11)
+AUTO CHOP is designed to work with two features of MPC OS 3.11. Its FULL MIX chop is picked for **Auto Sample Kit** and its MELODIC chop for
+**Pitch to MIDI**.
+1. Dig a record and let AUTO CHOP cut it, then press **EXPORT**.
+2. In the MPC's browser, open `MPC Documents/CrateDigger`, pick the record's folder and load the kit.
+3. In Sample Edit, choose the FULL MIX sample, then **Process > Auto Sample Kit > Do It**. The MPC makes a new kit of single drum hits.
+4. For a melody, do the same with the MELODIC sample and **Pitch to MIDI**.
+
+### Two looks
+The **deck** (above) is the standard look. The **sampler** look has a green LCD and big keys. The DECK LOOK key on SOURCES switches between them, for
+every Crate Digger on the MPC.
+
+![Sampler look](docs/screenshots/play.png)
 
 ## Requirements
 - An MPC standalone device with a network connection (search and streaming happen on the device).
@@ -71,19 +80,22 @@ This stops the MPC (save your project first), copies the plugin to `/sdcard/Synt
 older Crate Digger (1.x) is replaced and your `channels.txt` is kept. Add `-y` to skip the confirmation.
 
 The plugin folder is about 125 MB (armv7) or 180 MB (aarch64): it carries its own yt-dlp, Python and ffmpeg and needs no other setup. To upgrade,
-replace the whole plugin folder.
+replace the whole plugin folder, but keep your `channels.txt`, `library.txt`, `discogs_token.txt` and `cratedigger-skin.txt`.
 
 ## Using it
-1. **FILTERS:** turn a knob (or tap its arrows) to pick a genre, style, decade, region and country; each choice shows on the LCD above its knob.
-   STYLE follows GENRE and COUNTRY follows REGION. Press **SEARCH**.
-2. **PLAY:** results appear as rows on the LCD. Tap a row to play it. Use PAGE to see the next eight.
-3. **FIND:** choose a source. For text, press **KEYBOARD** or tap the TEXT line: a full-screen keyboard opens with the text at its top. Type, and
-   press SEARCH on the keyboard (HIDE closes it without searching).
+1. **SOURCES:** choose where to dig. To type a search, tap the text line: a full-screen keyboard opens. Type, and press SEARCH on it.
+2. **FILTERS:** pick a preset, or set the genre, style, decade, region and country yourself. Press **SEARCH**.
+3. **PLAY:** tap a record to play it. Tap the star to keep it.
+4. **SAMPLE:** wait for the pads, then play them, change them and press **EXPORT**.
 
 ### Channels
 List your channels in `channels.txt` in the plugin folder (next to `plugin.json`), one per line: a channel link, an `@handle`, a `UC...` ID or a
 playlist link, and optionally a name after a `|`. See `channels.example.txt`. The CHANNEL selector steps through them. A channel's newest 500
 uploads load in the background on the first search (it may say "Still loading the channel": press SEARCH again).
+
+### Library folders
+LIBRARY looks for music on all the MPC's drives. To choose the folders yourself, make a text file named `library.txt` in the plugin folder (next to
+`plugin.json`) with one folder per line. Start a line with `- ` to leave a folder out. Copy-protected files can't play.
 
 ### Discogs token (needed for Discogs search)
 Discogs refuses requests without authentication, so Discogs search needs your own token (YouTube and channel search don't).
@@ -102,7 +114,7 @@ The SEARCH and STATUS lines say what went wrong. Every message is listed in
 ## How it works
 The engine is the [schwung-webstream](https://github.com/charlesvestal/schwung-webstream) core (Charles Vestal, MIT), built here without `fork()`.
 It resolves and streams Discogs results through yt-dlp and ffmpeg on a worker thread into a ring buffer; the MPC's audio thread only copies from the
-ring. `src/sdk/CrateDiggerPlugin.cpp` is the plugin and `tools/make_tui.py` draws the skin.
+ring. `src/sdk/CrateDiggerPlugin.cpp` is the plugin and `tools/make_tui.py` draws the skin, from the rendered art in `tools/blender/art`.
 
 ## Build
 Needs Docker and the MPC Plugin SDK (`MPC_SDK`). `./build-sdk.sh` builds both CPUs into `build/sdk/`; `tools/package.sh` makes the two
@@ -110,10 +122,12 @@ plugin-folder zips in `dist/` and `tools/package_catalog.sh` the two catalog zip
 the search daemon's. `tools/make_tui.py --preview` draws both looks offline into `build/preview/`. The engine bundles (yt-dlp, Python, ffmpeg) are taken from the previous release the first time.
 
 ## Known limitations
-- A browser and player, not a synth: it makes no MIDI notes and ignores MIDI input.
+- BPM SYNC changes pitch along with tempo.
+- An exported kit doesn't include CHOKE.
+- On the screen, a pad in HOLD or LOOP mode starts with one tap and stops with the next.
 - Playback depends on yt-dlp resolving the linked sources live on the device; those paths break upstream from time to time, and a result can be
   unavailable in your region.
-- 2.2 is tested on an MPC Live III. Earlier versions also ran on a Force; 2.1 and 2.2 are not yet tested on one (32-bit).
+- 3.0 is tested on an MPC Live III and an Akai Force (32-bit). On 32-bit MPCs the pads take longer to appear.
 
 ## Credits and licence
 Free software under the GNU General Public License, version 3 or later: see [LICENSE](LICENSE). It was MIT before 2026-11-24; code contributed under MIT keeps that notice ([LICENSE-MIT](LICENSE-MIT)). The streaming core is MIT licensed by Charles Vestal (`UPSTREAM_LICENSE.txt`, `UPSTREAM_THIRD_PARTY_NOTICES.md`) and stays under that licence. The channel

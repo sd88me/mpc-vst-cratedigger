@@ -5,9 +5,9 @@
   "kind": "instrument",
   "numInputs": 0,
   "numOutputs": 2,
-  "version": "2.2.4",
+  "version": "3.0.0",
   "category": "Synth",
-  "description": "Dig for records on Discogs and play them from YouTube into an MPC track.",
+  "description": "Dig for records on Discogs, YouTube or your own drives, chop them into eight pads and export them as a drum kit.",
   "author": "sd88me",
   "license": "GPL-3.0-or-later",
   "url": "https://github.com/sd88me/mpc-vst-cratedigger"

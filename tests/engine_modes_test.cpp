@@ -40,6 +40,13 @@ int main() {
     unlink((e + "/bin/yt-dlp").c_str());
     CHECK(engine_problem(e) == "bin/yt-dlp is missing");
 
+    /* the copies other versions left, and nothing else */
+    for (const char *d : {"engine-2000", "engine-3.0.0", "channels"}) mkdir((e + "/" + d).c_str(), 0755);
+    put(e + "/engine-notes.txt", 0644);
+    const std::vector<std::string> old = other_engines(e, "engine-3.0.0");
+    CHECK(old.size() == 1 && old[0] == e + "/engine-2000");
+    CHECK(other_engines(e + "/nowhere", "engine-3.0.0").empty());
+
     std::string rm = "rm -rf " + e;
     if (system(rm.c_str()) != 0) return 2;
     std::printf(fails ? "FAILED\n" : "OK\n");

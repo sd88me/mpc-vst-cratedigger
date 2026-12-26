@@ -713,12 +713,39 @@ static bool is_allowed_stream_url_char(unsigned char c) {
            c == ',';
 }
 
+/* A file on the MPC's drives (the LIBRARY source): "file:///" and a path, everything but plain characters as %XX. */
+static bool is_file_url(const char *url) { return url && strncmp(url, "file:///", 8) == 0; }
+
+/* Its path in single quotes for the shell ('\'' for a quote in it), or false: too long, or not a path. */
+static bool file_url_shell_path(const char *url, char *out, size_t out_len) {
+    size_t j = 0;
+    const char *p;
+    if (!is_file_url(url) || out_len < 8) return false;
+    out[j++] = '\'';
+    for (p = url + 7; *p; p++) {
+        unsigned c = (unsigned char)*p;
+        if (c == '%') {
+            char hex[3] = {p[1], p[1] ? p[2] : '\0', '\0'};
+            char *end = NULL;
+            c = (unsigned)strtoul(hex, &end, 16);
+            if (!isxdigit((unsigned char)hex[0]) || end != hex + 2 || c == 0) return false;
+            p += 2;
+        }
+        if (j + 6 >= out_len) return false;
+        if (c == '\'') { memcpy(out + j, "'\\''", 4); j += 4; }
+        else out[j++] = (char)c;
+    }
+    out[j++] = '\'';
+    out[j] = '\0';
+    return true;
+}
+
 static bool sanitize_stream_url(const char *in, char *out, size_t out_len) {
     size_t i;
     size_t j = 0;
 
     if (!in || !out || out_len == 0) return false;
-    if (!(strncmp(in, "https://", 8) == 0 || strncmp(in, "http://", 7) == 0)) {
+    if (!(strncmp(in, "https://", 8) == 0 || strncmp(in, "http://", 7) == 0 || is_file_url(in))) {
         return false;
     }
 
@@ -779,6 +806,11 @@ static void infer_provider_from_url(const char *url, char *out, size_t out_len) 
     char normalized[PROVIDER_MAX];
     const char *u = url ? url : "";
     if (!out || out_len == 0) return;
+
+    if (is_file_url(u)) {   /* first: a folder can be called youtube.com */
+        snprintf(out, out_len, "file");
+        return;
+    }
 
     if (strstr(u, "soundcloud.com") || strstr(u, "sndcdn.com")) {
         snprintf(out, out_len, "soundcloud");
@@ -1225,8 +1257,10 @@ static int start_stream_legacy(yt_instance_t *inst) {
 }
 
 static int start_stream_resolved(yt_instance_t *inst, const char *media_url) {
-    char cmd[8192];
+    char cmd[STREAM_URL_MAX * 3 + 2048];
     char clean_url[STREAM_URL_MAX];
+    char file_path[STREAM_URL_MAX * 2];
+    const bool local = is_file_url(media_url);
     char ua_flag[HTTP_HEADER_MAX + 32];
     char ref_flag[HTTP_HEADER_MAX + 32];
     char proxy_env[PROXY_MAX + 32];
@@ -1236,7 +1270,7 @@ static int start_stream_resolved(yt_instance_t *inst, const char *media_url) {
         return -1;
     }
 
-    if (!sanitize_any_http_url(media_url, clean_url, sizeof(clean_url))) {
+    if (local ? !file_url_shell_path(media_url, file_path, sizeof(file_path)) : !sanitize_any_http_url(media_url, clean_url, sizeof(clean_url))) {
         set_error(inst, "resolved media url invalid");
         return -1;
     }
@@ -1268,7 +1302,12 @@ static int start_stream_resolved(yt_instance_t *inst, const char *media_url) {
         }
         inst->resume_offset_sec = 0.0;
 
-        snprintf(cmd,
+        if (local) snprintf(cmd,
+                 sizeof(cmd),
+                 "exec \"%s/bin/ffmpeg\" -nostdin -hide_banner -loglevel warning %s-i file:%s -map 0:a:0 -vn -sn -dn "
+                 "-af \"aresample=%d\" -f s16le -ac 2 -ar %d pipe:1 2>/dev/null",
+                 inst->module_dir, ss_flag, file_path, MOVE_SAMPLE_RATE, MOVE_SAMPLE_RATE);
+        else snprintf(cmd,
                  sizeof(cmd),
                  "%sexec \"%s/bin/ffmpeg\" -hide_banner -loglevel warning "
                  "%s%s%s"
@@ -1958,7 +1997,10 @@ static void* resolve_thread_main(void *arg) {
     err[0] = '\0';
     {
         uint64_t resolve_start = now_ms();
-        rc = resolve_stream_url(inst,
+        if (is_file_url(source_url)) {   /* nothing to look up */
+            snprintf(media_url, sizeof(media_url), "%s", source_url);
+            rc = 0;
+        } else rc = resolve_stream_url(inst,
                                 source_provider,
                                 source_url,
                                 media_url,
@@ -2926,6 +2968,9 @@ static int v2_get_param(void *instance, const char *key, char *buf, int buf_len)
         unsigned int min = (unsigned int)(total_sec / 60);
         unsigned int sec = (unsigned int)(total_sec % 60);
         return snprintf(buf, (size_t)buf_len, "%u:%02u", min, sec);
+    }
+    if (strcmp(key, "playback_seconds") == 0) {   /* the SAMPLE tab's SET HERE: where the record is, to the millisecond */
+        return snprintf(buf, (size_t)buf_len, "%.3f", inst ? (double)track_pos_samples(inst) / (double)(MOVE_SAMPLE_RATE * 2) : 0.0);
     }
     if (strcmp(key, "play_pause_step") == 0) {
         return snprintf(buf, (size_t)buf_len, "idle");
