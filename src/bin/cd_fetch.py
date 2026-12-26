@@ -9,6 +9,7 @@ Writes <out base>.<ext> (via <out base>.part.<ext>) and prints progress and one 
     ERROR<TAB><short reason>
 Run by the plugin as its own process (posix_spawn), so a download never holds up the search daemon."""
 
+import glob
 import os
 import sys
 import time
@@ -17,6 +18,27 @@ import time
 def out(*fields):
     sys.stdout.write("\t".join(str(f).replace("\t", " ").replace("\n", " ") for f in fields) + "\n")
     sys.stdout.flush()
+
+
+# YouTube refuses some downloads (403) for no lasting reason: the same record works seconds later with a fresh link, which only a new extract_info
+# gives (yt-dlp's own "retries" ask the refused link again, and not at all after a 403).
+TRIES = 4
+PASSING = ("403", "forbidden", "unable to download video data", "timed out", "timeout", "connection", "incompleteread", "temporary failure", "http error 5",
+           "http error 429")
+
+
+def passing(msg: str) -> bool:
+    """Is this an error that another try may not have? A private, removed or blocked video is not."""
+    m = msg.lower()
+    return any(p in m for p in PASSING)
+
+
+def drop_parts(base: str) -> None:
+    for p in glob.glob(glob.escape(base) + ".part.*"):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 
 def main() -> int:
@@ -58,14 +80,22 @@ def main() -> int:
         "cachedir": False,
     }
     t0 = time.time()
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            got = ydl.prepare_filename(info)
-    except Exception as exc:
-        msg = str(exc).replace("ERROR: ", "")
-        out("ERROR", msg[:160])
-        return 1
+    for n in range(1, TRIES + 1):
+        drop_parts(base)                # what a refused or broken try left: the next link may be another format
+        last[0] = -1.0
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                got = ydl.prepare_filename(info)
+            break
+        except Exception as exc:
+            msg = str(exc).replace("ERROR: ", "")
+            sys.stderr.write(f"try {n} of {TRIES}: {msg[:300]}\n")
+            if n == TRIES or not passing(msg):
+                drop_parts(base)
+                out("ERROR", msg[:160])
+                return 1
+            time.sleep(n)               # 1, 2, 3 s
     if not os.path.exists(got):
         out("ERROR", "the download left no file")
         return 1
