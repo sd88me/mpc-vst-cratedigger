@@ -146,9 +146,10 @@ Build order: A, C, B, D, E, then F and G alongside.
   from the cache with ffmpeg, so the decoded track never has to sit in RAM (matters on the 32-bit Force).
 - Analysis on the device (mono, low rate): tempo, a beat and bar grid, section energy, percussive vs. tonal content, and
   **musical key** (chroma + key profiles; shown on the pads and in file names).
-- 8 automatic pads: 6 unique loops from different sections, one tagged MELODIC (little drum energy, for Pitch to MIDI)
-  and one FULL MIX (drums, bass and melody, for Auto Sample Kit); a DRUM BREAK (most percussive, least tonal stretch);
-  a WILD CARD (an uncovered section, reversed or at 33-on-45). RE-ROLL on every pad.
+- 8 automatic pads (3.1): BREAK, BREAKDOWN, BASSLINE, MELODIC (for Pitch to MIDI), VOCAL, FULL MIX (for Auto Sample Kit) and two LOOPs, picked
+  from the level of the drums, bass, voice and the rest that a small network hears (`src/sample/listen.cpp`; how it is trained and measured:
+  `tools/listen/`). What a record does not have becomes a LOOP. RE-ROLL on every pad finds another of the same kind. (3.0 had 6 loops, a break and a
+  wild card, picked from loudness and spectrum.)
 - Playable from the screen and from the MPC's pads (MIDI in on the CrateDigger track; it ignores MIDI today).
 - Export the ticked pads: 16-bit WAV (24-bit option), zero-crossing edges with short fades, names like
   `CD_Loop3_94bpm_Am.wav`, a `.xpm` drum program, and a source note (artist, title, Discogs release, link, pad times).

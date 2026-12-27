@@ -5,7 +5,7 @@
   "kind": "instrument",
   "numInputs": 0,
   "numOutputs": 2,
-  "version": "3.0.0",
+  "version": "3.1.0",
   "category": "Synth",
   "description": "Dig for records on Discogs, YouTube or your own drives, chop them into eight pads and export them as a drum kit.",
   "author": "sd88me",

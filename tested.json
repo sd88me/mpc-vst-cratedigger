@@ -123,5 +123,12 @@
   "firmware": "MPC OS 3.10.1",
   "date": "2026-12-26",
   "note": "Catalog zip (armv7) installed with its install.sh over 2.2.5; user files kept. Discogs search (16 results in 5.7 s), stream, BPM and key, AUTO CHOP (pads about 45 s after the tap), pads and export, with the fetch retry script copied in. CPU about 65% idle."
+ },
+ {
+  "version": "3.1.0",
+  "device": "MPC Live III (Gen2)",
+  "firmware": "MPC OS 3.11",
+  "date": "2026-12-27",
+  "note": "The same plugin code before the version number was changed, installed over 3.0.0: play from YouTube, BPM and key, the new AUTO CHOP pads. The release zips themselves were not installed. Not yet run on a 32-bit MPC: there only the listening and chopping tests, under emulation."
  }
 ]

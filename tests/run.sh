@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline x86 tests under ASan/UBSan (no device): the SDK front end + the real core (tests/host_test.cpp) and the parts on their own.
-# The suites do not depend on each other: they are compiled and run side by side (JOBS at a time). Prints one OK per suite, 12 in all; a suite
+# The suites do not depend on each other: they are compiled and run side by side (JOBS at a time). Prints one OK per suite, 13 in all; a suite
 # that fails prints its output, and the exit code is not 0.
 #   tests/run.sh             all of them
 #   tests/run.sh host crate  only these
@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${MPC_SDK:-$HOME/mpc-plugin-builder-sdk}"
 python3 tools/gen_sdk_params.py >/dev/null
-SUITES="${*:-scan fetch host modes token end analysis export session pad_player crate library}"
+SUITES="${*:-scan fetch host modes token end analysis listen export session pad_player crate library}"
 docker image inspect crate-sdk-x64 >/dev/null 2>&1 || docker build -q -t crate-sdk-x64 --build-arg BASE=gcc:12 scripts >/dev/null
 rm -rf build/test/docs build/test/session_export build/test/log
 mkdir -p build/test/docs build/test/export build/test/log
@@ -21,7 +21,7 @@ REST=$(echo " $SUITES " | sed "s/ scan / /; s/ fetch / /")
   cat > build/test/Makefile <<"M"
 S = -fsanitize=address,undefined -O1 -g
 T = build/test
-SAMPLE = analysis export session pad_player spawn_io crate library
+SAMPLE = analysis listen export session pad_player spawn_io crate library
 OBJ = $(SAMPLE:%=$(T)/s_%.o)
 CXX17 = g++ $(S) -std=c++17
 CORE = gcc $(S) -std=gnu11 -DYT_POSIX_SPAWN -Isrc/include -Isrc/dsp
@@ -37,7 +37,7 @@ modes: ; $(CXX17) -Wall -Wextra -Isrc/sdk tests/engine_modes_test.cpp -o $(T)/mo
 token: ; $(CORE) tests/token_env_test.c -o $(T)/token_test -ldl -lpthread -lm && ./$(T)/token_test
 end: ; $(CORE) tests/stream_end_test.c -o $(T)/end_test -ldl -lpthread -lm && ./$(T)/end_test
 export: $(T)/t_export.o $(OBJ) ; $(CXX17) -o $(T)/export_test $^ -lpthread && ./$(T)/export_test $(T)/export
-analysis session pad_player crate library: %: $(T)/t_%.o $(OBJ) ; $(CXX17) -o $(T)/$@_test $^ -lpthread && ./$(T)/$@_test
+analysis listen session pad_player crate library: %: $(T)/t_%.o $(OBJ) ; $(CXX17) -o $(T)/$@_test $^ -lpthread && ./$(T)/$@_test
 FORCE:
 M
   bad=0

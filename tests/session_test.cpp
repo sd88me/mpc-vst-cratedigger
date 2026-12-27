@@ -87,16 +87,20 @@ int main()
         for (int i = 0; i < 8; ++i) CHECK(bank.adopt(i) && bank.current[i] != nullptr, "adopt %d", i + 1);
         CHECK(!bank.adopt(0), "adopt twice");
 
-        // edits: pad 1 to 2 bars, then a bar later
+        const double bar0 = (double)frames[0] / pads[0].bars;
+        // edits: pad 1 to 1 bar, 2 bars, then a bar later
+        s.setLength(0, 4);
+        CHECK(wait_for([&] { return bank.pending[0].load() != nullptr; }), "1 bar did not republish");
+        CHECK(bank.adopt(0) && std::fabs((double)bank.current[0]->frames() - bar0) < 2000, "1 bar: %zu frames", bank.current[0]->frames());
         const double start0 = pads[0].start;
         s.setLength(0, 8);
         CHECK(wait_for([&] { return bank.pending[0].load() != nullptr; }), "setLength did not republish");
-        CHECK(bank.adopt(0) && std::fabs((double)bank.current[0]->frames() - frames[0] / 2.0) < 2000, "2 bars: %zu frames, was %zu",
-              bank.current[0]->frames(), frames[0]);
+        CHECK(bank.adopt(0) && std::fabs((double)bank.current[0]->frames() - 2 * bar0) < 2000, "2 bars: %zu frames, a bar is %.0f",
+              bank.current[0]->frames(), bar0);
         CHECK(s.lengthBeats(0) == 8, "length %d beats", s.lengthBeats(0));
         s.setLength(0, 2);   // half a bar
         CHECK(wait_for([&] { return bank.pending[0].load() != nullptr; }), "half bar did not republish");
-        CHECK(bank.adopt(0) && std::fabs((double)bank.current[0]->frames() - frames[0] / 8.0) < 2000, "half bar: %zu frames", bank.current[0]->frames());
+        CHECK(bank.adopt(0) && std::fabs((double)bank.current[0]->frames() - bar0 / 2) < 2000, "half bar: %zu frames", bank.current[0]->frames());
         s.setLength(0, 8);
         CHECK(wait_for([&] { return bank.pending[0].load() != nullptr; }), "back to 2 bars");
         bank.adopt(0);

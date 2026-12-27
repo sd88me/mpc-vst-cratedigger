@@ -805,8 +805,8 @@ SAMPLE = {"now_playing": "OPEN SESAME - TREVOR NOVA", "status": "STREAMING", "ti
           "genre": "ELECTRONIC", "style": "ACID HOUSE", "decade": "1990s", "region": "EUROPE", "country": "GERMANY", "source": "YOUTUBE", "channel": "NONE - SEE CHANNELS.TXT",
           "min_len": "ANY", "max_len": "15 MIN", "music": "OFF", "sample_status": "94.0 BPM  Am  READY", "sel_info": "PAD 3  1:02.0 - 1:12.2  94.0 BPM  Am",
           "pad_len": "4 BARS", "quantize": "BAR", "pad_mode": "ONE SHOT", "base_note": "C1", "preset": "ACID HOUSE 1990S GERMANY",
-          **{"pad_info_%d" % i: t for i, t in enumerate(["LOOP 4 BARS Am", "FULL MIX 4 BARS Am", "MELODIC 4 BARS Am", "LOOP 4 BARS C",
-                                                        "LOOP 4 BARS Am", "LOOP 4 BARS F", "BREAK 2 BARS", "WILD SLOW 1 BAR E"], 1)}}
+          **{"pad_info_%d" % i: t for i, t in enumerate(["BREAK 2 BAR", "BREAKDOWN 4 BAR C#m", "BASSLINE 4 BAR Am", "MELODIC 4 BAR C",
+                                                        "VOCAL 4 BAR Am", "FULL MIX 4 BAR F", "LOOP 4 BAR Am", "LOOP 4 BAR E"], 1)}}
 ROWS = ["01  OPEN SESAME - TREVOR NOVA  1996  4:12", "02  AMEN BREAK - THE WINSTONS  1969  2:05", "03  ACID TRACKS - PHUTURE  1987  6:55", "04  DEEP SPACE - NOVA  1994  5:40",
         "05  MOVE YOUR BODY - MARSHALL  1986  3:30", "06  STRINGS OF LIFE - RHYTHIM  1987  5:12", "07  NO WAY BACK - ADONIS  1986  4:49", "08  (UNTITLED)  1991  7:03"]
 
