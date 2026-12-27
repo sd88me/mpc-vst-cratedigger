@@ -5,11 +5,12 @@ sections, cream / dark grey / pale blue keys with indicator lamps, grey knobs, a
 The art is drawn with tools/mockup_skin.py's primitives; the live parts (LCD text, keys, knobs, results, keyboard) are TUI components bound to
 the frozen parameter indices of vst/params.lock. The component shapes are the ones the 1.x skin proved on both devices.
     python3 tools/make_tui.py        # -> skins/   (build-sdk.sh copies it to Plugin Skins/)"""
-import json, os, shutil, sys
+import math, json, os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 import mockup_skin as M
+import sources as SRC
 from tui_lib import *
 
 ROOT = os.path.dirname(HERE)
@@ -46,8 +47,61 @@ class Sprite(M.C):
 PAD_X, PAD_TOP, PAD_BOT = 14, 26, 14
 
 
+# ---- the Blender art (tools/blender/cd_panel.py renders build/blender/sample_bg.png and build/blender/parts/*.png; render.sh): used by the pages that have it
+BL = {"on": False}
+BLDIR = os.path.join(ROOT, "tools", "blender", "art")       # the renders, packed by tools/blender/pack_art.py
+
+
+def bl_part(name, w=None, h=None):
+    """A rendered part (2x), as an RGBA image (w x h px, or at its own size / 2)."""
+    im = Image.open(os.path.join(BLDIR, name + ".webp")).convert("RGBA")
+    return im.resize((w or im.width // 2, h or im.height // 2), Image.LANCZOS)
+
+
+_FADE = {}
+
+
+def fade_edge(im, margin=6):
+    """A rendered round part with its shadow cut off square at the sprite's edge: fade the alpha to nothing over the last `margin` px, round."""
+    k = (im.width, margin)
+    if k not in _FADE:
+        w = im.width
+        m = Image.new("L", (w, w), 0)
+        px = m.load()
+        c = (w - 1) / 2.0
+        for y in range(w):
+            for x in range(w):
+                d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+                px[x, y] = int(255 * max(0.0, min(1.0, (w / 2.0 - d) / margin)))
+        _FADE[k] = m
+    out = im.copy()
+    from PIL import ImageChops
+    out.putalpha(ImageChops.multiply(out.getchannel("A"), _FADE[k]))
+    return out
+
+
+def bl_key(name, label, color, w, h, size, lamp, toggle):
+    """off / on images of a key from the Blender art: the rendered cap with its label drawn on it."""
+    sw, sh = w + 2 * PAD_X, h + PAD_TOP + PAD_BOT
+    outs = []
+    for on in (True, False):
+        state = ("lit" if on else "up") if toggle else ("down" if on else "up")
+        if not lamp and state == "lit":
+            state = "up"
+        sp = Sprite(sw, sh)
+        base = bl_part("key_%s_%dx%d_%s_%s" % (color, w, h, lamp or "none", state), sw * S, sh * S)
+        sp.im.alpha_composite(base)
+        sp.d = ImageDraw.Draw(sp.im, "RGBA")
+        txt = label.split("/")[1 if (on and "/" in label) else 0]      # "DISABLED/ENABLED": the lit key reads ENABLED
+        sp.t((sw / 2, PAD_TOP + h / 2 + (3 if state == "down" else 1)), txt, size, M.KEYCOL[color][3], "mm", "b")
+        outs.append(save(sp.image(), "key_%s_%s.png" % (name, "on" if on else "off")))
+    return outs[0], outs[1], sw, sh
+
+
 def key_images(name, label, color, w, h, size=13, lamp=None, toggle=False):
     """off / on images of a key. A toggle's on image is the lit key (lamp glowing); a trigger's is the pressed key. Returns (on, off, sw, sh)."""
+    if BL["on"]:
+        return bl_key(name, label, color, w, h, size, lamp, toggle)
     sw, sh = w + 2 * PAD_X, h + PAD_TOP + PAD_BOT
     outs = []
     for on in (True, False):
@@ -93,6 +147,74 @@ class Page:
         self.kids.append(entry(label or param, "cd_" + nm, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (cx - sw / 2, cy - PAD_TOP - h / 2, sw, sh),
                                remap=P(param), focus="Yes", ind=ind))
 
+    def pad(self, param, num, ring, cx, cy, sel_index=None, size=124, tag=""):
+        """A drum pad from the Blender art: the pad and its light ring (up / pressed), the number on it; the selected pad's amber ring is an
+        overlay shown while pad_sel is this pad."""
+        nm = "pad_%s_bl%s" % (param, tag)
+        outs = []
+        for state in ("down", "up"):
+            sp = Sprite(size, size)
+            sp.im.alpha_composite(bl_part("pad_%s" % state, size * S, size * S))
+            sp.d = ImageDraw.Draw(sp.im, "RGBA")
+            sp.t((size / 2, size / 2 + (2 if state == "down" else 0)), num, 28, (236, 232, 222), "mm", "b")
+            outs.append(save(sp.image(), nm + "_%s.png" % state))
+        if sel_index is not None:
+            # the selected pad's amber halo sits UNDER the pad: an image on top of it takes the touches (the selected pad could not be tapped again)
+            hs = size
+            img = save(bl_part("pad_sel", hs, hs), "pad_sel%s.png" % tag)
+            self.kids.append(entry("sel_%s" % param, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img},
+                                   "%d %d %d %d" % (cx - hs / 2, cy - hs / 2, hs, hs), ind=["IndexedEnabling/%d/8/%s" % (sel_index, P("pad_sel"))]))
+        trig_def("cd_" + nm, outs[0], outs[1], size, size)
+        self.kids.append(entry(nm, "cd_" + nm, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (cx - size / 2, cy - size / 2, size, size), remap=P(param), focus="Yes"))
+
+    def lamp(self, param, cx, cy, strip=None):
+        """A small round lamp bound to a toggle (not a touch target): two frames, off then on. strip: a saved 20 x 40 strip of another look."""
+        st = Image.new("RGBA", (20, 40), (0, 0, 0, 0))
+        st.alpha_composite(bl_part("lamp_off", 20, 20), (0, 0))
+        st.alpha_composite(bl_part("lamp_on", 20, 20), (0, 20))
+        img = strip or save(st, "lamp_strip.png")
+        self.kids.append(entry("lamp_" + param, "Image", {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": img, "numFrames": 2, "handleName": "Data"},
+                               "%d %d 20 20" % (cx - 10, cy - 10), remap=P(param)))
+
+    WAVE = (692, 93, 5, 130, 104)      # the waveform on the LCD: x, y, column width, height, columns (CrateDiggerPlugin.cpp, cd::ENV_COLS)
+
+    def wave(self, ink=None, strip=34, tag=""):
+        """The analysed record's waveform on the LCD's spare space: a column per wf_N param (frame = zone * 16 + height; zone 0 outside the pads,
+        1 in a pad, 2 in the selected pad); a slider on the arm over it (touch to pick where in the record, the needle seeks once it rests) whose
+        thumb is the playhead."""
+        x0, y0, cw, ch, n = self.WAVE
+        cols = Image.new("RGBA", (cw, ch * 48), (0, 0, 0, 0))
+        ink = ink or [(32, 98, 38), (6, 40, 14), (150, 62, 0)]
+        for f in range(48):
+            zone, h = divmod(f, 16)
+            fr = Image.new("RGBA", (cw * 4, ch * 4), (0, 0, 0, 0))
+            d = ImageDraw.Draw(fr)
+            half = max(2, int(round(h / 15.0 * (ch / 2 - 4) * 4)))
+            d.rounded_rectangle([cw * 4 * 0.12, ch * 2 - half, cw * 4 * 0.88, ch * 2 + half], radius=cw * 4 * 0.3, fill=ink[zone] + (255,))
+            cols.alpha_composite(fr.resize((cw, ch), Image.LANCZOS), (0, f * ch))
+        img = save(cols, "wave_cols%s.png" % tag)
+        for i in range(n):
+            self.kids.append(entry("wave %d" % i, "Image", {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": img, "numFrames": 48, "handleName": "Data"},
+                                   "%d %d %d %d" % (x0 + i * cw, y0, cw, ch), remap=P("wf_%d" % i)))
+        th = Image.new("RGBA", (12, ch * 2), (0, 0, 0, 0))
+        dd = ImageDraw.Draw(th)
+        dd.rectangle([2, 0, 9, ch * 2], fill=(255, 90, 30, 60))
+        dd.rectangle([5, 0, 6, ch * 2], fill=(255, 245, 235, 255))
+        th = th.resize((6, ch), Image.LANCZOS)
+        thumb = save(th, "wave_playhead%s.png" % tag)
+        add_def("cd_wavepick" + tag, component([entry("pick", "Slider", {"version": 3, "sliderType": "TrackAndThumb", "direction": "Horizontal", "thumbImage": thumb,
+                                                                  "thumbTrackVisible": False, "revealedImage": "", "handleName": "Data"}, "0 0 %d %d" % (cw * n, ch))],
+                                          actions=[act("Mouse Down", "Q-Link")], background=bg("00000000")))
+        self.kids.append(entry("wave pick", "cd_wavepick" + tag, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (x0, y0, cw * n, ch), remap=P("arm"), focus="Yes"))
+        # a tap anywhere on the upper part of the waveform picks that place (a slider only follows a drag); the strip along the bottom is left to
+        # the slider, which scrubs. 52 slices, each a momentary key of its own.
+        touch = save(Image.new("RGBA", (8, 8), (0, 0, 0, 4)), "touch.png")
+        sw_ = cw * n // 52
+        tap_def("cd_wavetap" + tag, touch, sw_, ch - strip)
+        for k in range(52):
+            self.kids.append(entry("wave tap %d" % k, "cd_wavetap" + tag, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (x0 + k * sw_, y0, sw_, ch - strip),
+                                   remap=P("wp_%d" % k)))
+
     def lcd_text(self, key, x, y, w, size=16, h=None, just="left verticallyCentred", handle="Data", colour="ff0a2410"):
         h = h or int(size * 1.5)
         e = label("Value", "%d %d %d %d" % (x, y - h / 2, w, h), remap=[("Data", P(key)), ("Text", P(key))] if handle == "Text" else P(key),
@@ -126,6 +248,11 @@ def master_bg(c):
 
 def gain_strip(frames=64):
     strip = Image.new("RGBA", (GAIN_W, GAIN_H * frames), (0, 0, 0, 0))
+    if BL["on"]:   # the slot and scale are in the background: the strip is the cap alone
+        cap = bl_part("gaincap", 26, 44).crop((0, 2, 26, 44))      # the slot is 20 px down the strip, the cap's centre 22 down its sprite
+        for f in range(frames):
+            strip.alpha_composite(cap, (int(round(20 + f / (frames - 1) * 200 - 13)), f * GAIN_H))
+        return save(strip, "gain_strip_b.png"), frames
     for f in range(frames):
         sp = Sprite(GAIN_W, GAIN_H)
         g = f / (frames - 1)
@@ -144,6 +271,13 @@ def gain_strip(frames=64):
 def level_strip():
     frames = 11
     strip = Image.new("RGBA", (LEV_W, LEV_H * frames), (0, 0, 0, 0))
+    if BL["on"]:
+        segs = {k: bl_part("seg_" + k, 16, 14) for k in ("off", "green", "amber", "red")}
+        for f in range(frames):
+            for i in range(10):
+                k = "off" if i >= f else ("red" if i == 9 else ("amber" if i >= 7 else "green"))
+                strip.alpha_composite(segs[k], (8 + i * 15 - 8, f * LEV_H + 8 - 7))
+        return save(strip, "level_strip_b.png"), frames
     for f in range(frames):
         sp = Sprite(LEV_W, LEV_H)
         for i in range(10):
@@ -158,11 +292,11 @@ def level_strip():
 
 def add_master(p):
     gname, gframes = gain_strip()
-    add_def("cd_gain", component([entry("Slider", "Knob", {"version": 3, "knobType": "FilmStrip", "filmStrip": gname, "numFrames": gframes, "invert": False,
+    add_def("cd_gain_b" if BL["on"] else "cd_gain", component([entry("Slider", "Knob", {"version": 3, "knobType": "FilmStrip", "filmStrip": gname, "numFrames": gframes, "invert": False,
                                                           "dragOrientation": "Horizontal", "handleName": "Data"}, "0 0 %d %d" % (GAIN_W, GAIN_H))],
                                  actions=[act("Mouse Down", "Q-Link"), act("Double Click", "Show Overlay", "knob overlay"), act("Enter Pressed", "Show Overlay", "knob overlay")],
                                  background=bg("00000000")))
-    p.kids.append(entry("gain", "cd_gain", {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (GAIN_X, GAIN_Y, GAIN_W, GAIN_H), remap=P("gain"), focus="Yes"))
+    p.kids.append(entry("gain", "cd_gain_b" if BL["on"] else "cd_gain", {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (GAIN_X, GAIN_Y, GAIN_W, GAIN_H), remap=P("gain"), focus="Yes"))
     lname, lframes = level_strip()
     for key, y in (("level_l", LEV_Y + 0), ("level_r", LEV_Y + 22)):
         p.kids.append(entry(key, "Image", {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": lname, "numFrames": lframes, "handleName": "Data"},
@@ -172,6 +306,12 @@ def add_master(p):
 def lamp_strip(name, frames_spec):
     """An 11-frame Image strip for a 0..10 parameter: frames_spec[state] = (r, g, b) lit colour or None (dark); 40 x 16 per frame."""
     strip = Image.new("RGBA", (40, 16 * 11), (0, 0, 0, 0))
+    if BL["on"]:      # the Blender bars: lit in the state's colour, dark otherwise
+        names = {(70, 230, 120): "green", (255, 176, 40): "amber", (255, 60, 40): "red"}
+        for f in range(11):
+            col = frames_spec.get(f)
+            strip.alpha_composite(bl_part("bar_%s_%s" % (names[col or frames_spec["dark"]], "on" if col else "off"), 32, 12), (4, f * 16 + 2))
+        return save(strip, name)
     for f in range(11):
         sp = Sprite(40, 16)
         col = frames_spec.get(f)
@@ -194,10 +334,13 @@ KNOBS = {}
 
 def knob_def(r, big=True):
     size = int(round((r + 8) * 2))
-    name = "cdk%d" % r
+    name = ("cdkb%d" if BL["on"] else "cdk%d") % r
     if name not in KNOBS:
         strip = Image.new("RGBA", (size, size * 64), (0, 0, 0, 0))
         for f in range(64):
+            if BL["on"]:
+                strip.paste(fade_edge(bl_part("knob%d_%02d" % (r, f), size, size)), (0, f * size))
+                continue
             sp = Sprite(size, size)
             M.knob(sp, size / 2, size / 2, r, f / 63.0, None, big=big, ruler=False)
             strip.paste(sp.image(), (0, f * size))
@@ -218,6 +361,19 @@ def add_knob(p, param, cx, cy, r):
 def arrow(p, param, ch, cx, cy, w=36, h=28, size=12, pad=8):
     """A ◄ / ► key; the touch area is the key plus a small pad, so neighbours never overlap."""
     nm = "arrow_%s" % param
+    if BL["on"]:      # the Blender key, cropped to its own footprint (the touch areas of neighbours must not overlap)
+        sw, sh = w + 2 * PAD_X, h + PAD_TOP + PAD_BOT
+        imgs = []
+        for state in ("down", "up"):
+            sp = Sprite(sw, sh)
+            sp.im.alpha_composite(bl_part("key_cream_%dx%d_none_%s" % (w, h, state), sw * S, sh * S))
+            sp.d = ImageDraw.Draw(sp.im, "RGBA")
+            sp.t((sw / 2, PAD_TOP + h / 2 + (3 if state == "down" else 1)), ch, size, M.KEYCOL["cream"][3], "mm", "b")
+            imgs.append(save(sp.image().crop((PAD_X - 4, PAD_TOP - 4, PAD_X + w + 4, PAD_TOP + h + 10)), "%s_%s.png" % (nm, state)))
+        cw, chh = w + 8, h + 14
+        trig_def("cd_" + nm, imgs[0], imgs[1], cw, chh)
+        p.kids.append(entry(nm, "cd_" + nm, {"version": 1, "handleName": "Data"}, "%d %d %d %d" % (cx - cw / 2, cy - h / 2 - 4, cw, chh), remap=P(param)))
+        return
     sp = Sprite(w + 2 * pad, h + 2 * pad)
     M.key(sp, sp.w / 2, sp.h / 2, w, h, ch, "cream", size=size, lamp=None)
     img = save(sp.image(), nm + ".png")
@@ -259,8 +415,12 @@ def row_def(w, h):
     key = "cd_row%dx%d" % (w, h)
     if key not in DEFKEYS:
         on = Sprite(w, h)
-        on.r((0, 0, w - 1, h - 1), 4, fill=(96, 176, 80))
-        on.r((0, 0, w - 1, h - 1), 4, outline=(18, 60, 26), width=2)
+        if BL["on"]:       # a light band with a dark edge, over the green display
+            on.r((0, 0, w - 1, h - 1), 4, fill=(214, 255, 206, 110))
+            on.r((0, 0, w - 1, h - 1), 4, outline=(18, 60, 26, 210), width=2)
+        else:
+            on.r((0, 0, w - 1, h - 1), 4, fill=(96, 176, 80))
+            on.r((0, 0, w - 1, h - 1), 4, outline=(18, 60, 26), width=2)
         offs = Sprite(w, h)
         add_def(key, component([
             entry("Button", "Button", {"version": 1, "onImage": save(on.image(), "row_on.png"), "offImage": save(offs.image(), "row_off.png"),
@@ -271,9 +431,30 @@ def row_def(w, h):
     return key
 
 
+class NullCanvas:
+    """On a Blender page the background is already drawn: the page functions keep their art calls, which land on a scratch canvas
+    that is thrown away; .bg is the real background (main() takes it)."""
+    def __init__(self, im):
+        self.bg = im
+        self._scratch = M.C()
+
+    def __getattr__(self, n):
+        return getattr(self._scratch, n)
+
+
+def page_canvas(name):
+    """The page's drawn canvas, or (BL on) the Blender background with a canvas that ignores drawing. BL stays on while the page is built."""
+    f = os.path.join(BLDIR, "%s_bg.webp" % name.lower())
+    if os.path.exists(f) and "--no-blender" not in sys.argv:
+        BL["on"] = True
+        return NullCanvas(Image.open(f).convert("RGB"))
+    BL["on"] = False
+    return base_canvas(name)
+
+
 # ---- PLAY ----------------------------------------------------------------------------------------------------------------------------------------
 def build_play():
-    c = base_canvas("PLAY")
+    c = page_canvas("PLAY")
     p = Page("PLAY", 0)
     M.lcd(c, (40, 82, 1240, 440))
     lcd_header_static(c, 66, 112, 1212)
@@ -299,9 +480,10 @@ def build_play():
     add_lamp(p, "play_state", "lamp_stop", {"dark": RED, 0: RED}, 400, 497)
     M.brushed(c, (796, 456, 1240, 614))
     M.bracket(c, 816, 1220, 474, "RESULTS  /  SEARCH")
-    p.key("page_prev", "◄ PAGE", "cream", 880, 540, 108, 62, size=14)
-    p.key("page_next", "PAGE ►", "cream", 1000, 540, 108, 62, size=14)
-    p.key("search", "SEARCH", "red", 1130, 540, 108, 62, size=14)
+    p.key("page_prev", "◄ PAGE", "cream", 862, 540, 108, 62, size=14)
+    p.key("page_next", "PAGE ►", "cream", 976, 540, 108, 62, size=14)
+    p.key("star", "★", "cream", 1072, 540, 72, 62, size=24, toggle=True, lamp="amber")      # keep the record in the crate
+    p.key("search", "SEARCH", "red", 1175, 540, 108, 62, size=14)
     add_master(p)
     skin_key(p)
     # the Q-Links are the tab's, so both looks share them: first the deck's pitch and gain, the results page and the tonearm (turn it to
@@ -317,7 +499,7 @@ FILTERS = [("genre", "GENRE"), ("style", "STYLE"), ("decade", "DECADE"), ("regio
 
 
 def build_filters():
-    c = base_canvas("FILTERS")
+    c = page_canvas("FILTERS")
     p = Page("FILTERS", 1)
     M.lcd(c, (40, 82, 1240, 400))
     lcd_header_static(c, 66, 112, 1212)
@@ -342,8 +524,12 @@ def build_filters():
         add_knob(p, key, cx, 512, 34)
         arrow(p, key + "_prev", "◄", cx - 44, 583, w=72, h=44, size=20)
         arrow(p, key + "_next", "►", cx + 44, 583, w=72, h=44, size=20)
-    p.key("search", "SEARCH", "red", 1110, 520, 190, 62, size=16)
-    c.t((1110, 566), "SEARCH DISCOGS", 9, INK)
+    p.key("search", "SEARCH", "red", 1110, 494, 190, 62, size=16)
+    c.t((1110, 548), "DIG PRESETS", 9, INK)
+    M.lt(c, (1105, 208), "PRESET", 15, anchor="mm")
+    p.lcd_text("preset", 1002, 268, 206, size=20, h=64, just=CEN, handle="Text")
+    for cx, param, lab, size in ((1020, "preset_prev", "◄", 18), (1080, "preset_next", "►", 18), (1140, "preset_save", "SAVE", 11), (1200, "preset_del", "DEL", 11)):
+        p.key(param, lab, "cream", cx, 583, 56, 44, size=size)
     add_master(p)
     skin_key(p)
     p.qgroup((40, 420, 830, 610), ["genre", "style", "decade", "region"])
@@ -361,84 +547,215 @@ def selector(c, p, cx, cy, key, name, gap=None, r=28):
     arrow(p, key + "_next", "►", cx + 44, cy + 66, w=72, h=44, size=20)
 
 
+SOURCE_FILTERS = [(72, "GENRE", "genre"), (372, "STYLE", "style"), (672, "DECADE", "decade"), (972, "COUNTRY", "country")]
+SOURCE_BOXES = [(40, 358, 430, 480, "ONLINE"), (40, 494, 430, 616, "YOURS"), (444, 358, 780, 616, "LENGTH"), (794, 358, 918, 616, "YOUTUBE"),
+                (930, 358, 1104, 616, "CHANNEL"), (1116, 358, 1240, 616, "SEARCH")]        # tools/blender/cd_panel.py build_find draws the same
+SOURCE_KEYS = [(113, 424), (235, 424), (357, 424), (174, 560), (296, 560)]
+SOURCE_LAMPS = {"length": (571, 376), "youtube": (818, 376), "channel": (979, 376)}
+
+
 def build_find():
-    c = base_canvas("FIND")
-    p = Page("FIND", 2)
+    """SOURCES: where SEARCH digs (ONLINE | YOURS), the text, and the settings grouped by what they do, each group with a lamp that is lit while the
+    picked source uses it (tools/sources.py)."""
+    c = page_canvas("FIND")              # the art's file is still called find_bg.png
+    p = Page("SOURCES", 2)
     M.lcd(c, (40, 82, 1240, 349))
     lcd_header_static(c, 66, 112, 1212)
     lcd_header_live(p, 66, 112, 1212)
-    # the LCD in three columns, each directly above its panel: DISCOGS, YOUTUBE, and CHANNEL (an extension of YOUTUBE, searching one channel)
-    cols = [(66, 290, "DISCOGS", 0), (330, 712, "YOUTUBE", 2), (744, 1212, "CHANNEL", 1)]
-    for i, (x0, x1, title, src) in enumerate(cols):
-        M.lt(c, (x0 + 6, 196), title, 15)
-        c.d.line([((x0 - 14) * S, 186 * S), ((x0 - 14) * S, 292 * S)], fill=M.LCD_DIM + (120,), width=S) if i else None
-        lit = Image.new("RGBA", (x1 - x0, 26), (0, 0, 0, 0))
-        ImageDraw.Draw(lit).rounded_rectangle((0, 0, x1 - x0 - 1, 25), 3, fill=(20, 70, 30, 120))
-        p.kids.append(entry("source %d" % i, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": save(lit, "srclit_%d.png" % i)},
-                            "%d 184 %d 26" % (x0, x1 - x0), ind=["IndexedEnabling/%d/3/%s" % (src, P("source"))]))
-    for j, (key, cap) in enumerate([("genre", "GENRE"), ("style", "STYLE"), ("decade", "DECADE"), ("country", "COUNTRY")]):
-        M.lt(c, (72, 224 + j * 20), cap, 11, dim=True)
-        p.lcd_text(key, 146, 224 + j * 20, 140, size=15, h=22, handle="Text")
-    M.lt(c, (336, 226), "LENGTH", 11, dim=True)
-    p.lcd_text("min_len", 410, 228, 100, size=20, h=28, handle="Text")
-    M.lt(c, (514, 228), "-", 20)
-    p.lcd_text("max_len", 530, 228, 100, size=20, h=28, handle="Text")
-    M.lt(c, (336, 260), "MUSIC ONLY", 11, dim=True)
-    p.lcd_text("music", 440, 262, 150, size=20, h=28, handle="Text")
-    M.lt(c, (750, 226), "NAME", 11, dim=True)
-    p.lcd_text("channel", 805, 228, 400, size=20, h=28, handle="Text")
+
+    def show(name, img, x, y, w, h, src):
+        p.kids.append(entry(name, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img}, "%d %d %d %d" % (x, y, w, h), ind=SRC.when(sys.modules[__name__], src)))
+
+    for x, cap, key in SOURCE_FILTERS:
+        M.lt(c, (x, 252), cap, 11, dim=True)
+        p.lcd_text(key, x, 274, 270, size=18, h=26, handle="Text")
     c.d.rectangle([66 * S, 298 * S, 1214 * S, 299 * S], fill=M.LCD_DIM)
     M.lt(c, (72, 319), "TEXT", 12, dim=True)
     p.lcd_text("query", 130, 319, 1080, size=24, h=34)
     touch = save(Image.new("RGBA", (8, 8), (0, 0, 0, 4)), "touch.png")   # the text line is a key too: tap it to type (alpha 4: touches need some)
     tap_def("cd_type_line", touch, 1148, 34)
     p.kids.append(entry("type line", "cd_type_line", {"version": 1, "handleName": "Data"}, "66 302 1148 34", remap=P("keys")))
-    # lower half: DISCOGS | YOUTUBE with its CHANNEL extension (one section) | the SEARCH keys stacked at the far right
-    TOP, BOT = 358, 616
-    M.brushed(c, (40, TOP, 290, BOT))
-    M.bracket(c, 56, 274, TOP + 16, "DISCOGS")
-    p.key("source_discogs", "DISCOGS", "cream", 165, 424, 160, 64, size=15, toggle=True, lamp="red")
-    c.t((165, 484), "USES THE FILTERS TAB", 8, M.INK)
-    M.brushed(c, (304, TOP, 1090, BOT))
-    M.bracket(c, 320, 712, TOP + 16, "YOUTUBE")
-    c.line([(724, TOP + 10), (724, BOT - 10)], (96, 94, 86), 1)
-    M.bracket(c, 736, 1074, TOP + 16, "YOUTUBE CHANNEL")
-    p.key("source_youtube", "YOUTUBE", "cream", 400, 424, 150, 64, size=15, toggle=True, lamp="red")
-    p.key("music_btn", "MUSIC ONLY", "cream", 616, 424, 150, 64, size=13, toggle=True, lamp="red")
-    selector(c, p, 400, 516, "min_len", "MIN LENGTH")
-    selector(c, p, 616, 516, "max_len", "MAX LENGTH")
-    p.key("source_channel", "CHANNEL", "cream", 905, 424, 170, 64, size=15, toggle=True, lamp="red")
-    selector(c, p, 905, 516, "channel", "CHANNEL  (CHANNELS.TXT)")
-    M.brushed(c, (1104, TOP, 1240, BOT))
-    M.bracket(c, 1116, 1228, TOP + 16, "SEARCH")
-    p.key("keys", "KEYBOARD", "dark", 1172, 440, 112, 84, size=13)
-    p.key("find_search", "SEARCH", "red", 1172, 556, 112, 84, size=15)
+    for x0, y0, x1, y1, title in SOURCE_BOXES:
+        M.brushed(c, (x0, y0, x1, y1))
+        M.bracket(c, x0 + 16, x1 - 16, y0 + 16, title)
+    veils = {}                                                       # the LCD's own green over what the source does not use, soft at the edges
+    for w in (1148, 240):
+        m = Image.new("L", (w, 50), 0)
+        ImageDraw.Draw(m).rectangle((8, 7, w - 9, 42), fill=175)
+        v = Image.new("RGBA", (w, 50), (110, 200, 104, 0))
+        v.putalpha(m.filter(ImageFilter.GaussianBlur(4)))
+        veils[w] = save(v, "src_veil_%d.png" % w)
+    for src, (what, uses) in SRC.INFO.items():
+        im = Image.new("RGBA", (1148 * S, 54 * S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.text((6 * S, 15 * S), what, font=M.ImageFont.truetype(M.TIT, 21 * S), fill=(8, 38, 14, 255), anchor="lm")
+        d.text((6 * S, 41 * S), uses, font=M.ImageFont.truetype(M.TIT, 14 * S), fill=(8, 38, 14, 190), anchor="lm")
+        show("info %d" % src, save(im.resize((1148, 54), Image.LANCZOS), "src_info_%d.png" % src), 66, 184, 1148, 54, src)
+        if src not in SRC.FILTERS:
+            show("dim %d" % src, veils[1148], 66, 242, 1148, 50, src)
+        elif src in SRC.NO_COUNTRY:
+            show("dim %d" % src, veils[240], SOURCE_FILTERS[3][0] - 6, 242, 240, 50, src)
+        if BL["on"]:
+            for group, used in SRC.USED.items():
+                if src in used:
+                    x, y = SOURCE_LAMPS[group]
+                    show("%s %d" % (group, src), save(bl_part("lamp_on", 20, 20), "src_lamp_s.png"), x - 10, y - 10, 20, 20, src)
+    for (name, param), (cx, cy) in zip(SRC.KEYS, SOURCE_KEYS):
+        p.key(param, name, "cream", cx, cy, 112, 48, size=13, toggle=True, lamp="amber")
+    green = "ff9ef0a8"
+    CEN = "horizontallyCentred verticallyCentred"
+    for cx, key, name in ((528, "min_len", "MIN"), (696, "max_len", "MAX"), (1017, "channel", "FROM CHANNELS.TXT")):
+        c.t((cx, 392), name, 10, M.INK, "mm", "tb")
+        p.lcd_text(key, cx - 74, 414, 148, size=13, h=22, just=CEN, handle="Text", colour=green)
+        M.knob(c, cx, 478, 28, 0.0, None, big=True, numbers=False, only_ruler=True)
+        add_knob(p, key, cx, 478, 28)
+        arrow(p, key + "_prev", "◄", cx - 44, 578, w=72, h=44, size=20)
+        arrow(p, key + "_next", "►", cx + 44, 578, w=72, h=44, size=20)
+    p.key("music_btn", "MUSIC ONLY", "cream", 856, 430, 112, 48, size=12, toggle=True, lamp="amber")
+    c.t((856, 474), "SONGS, NOT VIDEOS", 8, M.INK)
+    p.key("keys", "KEYBOARD", "dark", 1178, 440, 112, 84, size=13)
+    p.key("find_search", "SEARCH", "red", 1178, 556, 112, 84, size=15)
     add_master(p)
     skin_key(p)
-    p.qgroup((316, 356, 1240, 530), ["source", "channel", "min_len", "max_len"])
+    p.qgroup((440, 356, 1108, 530), ["source", "channel", "min_len", "max_len"])
     p.qgroup((40, 540, 1240, 616), ["music", "keys", "find_search", "gain"])
     add_keyboard(p)
+    return p, c
+
+
+# ---- SAMPLE ------------------------------------------------------------------------------------------------------------------------------------
+class BgImage:
+    """A finished background standing in for a drawn canvas (main() takes .im)."""
+    def __init__(self, im):
+        self.im = im
+
+
+def build_sample():
+    if os.path.exists(os.path.join(BLDIR, "sample_bg.webp")) and "--no-blender" not in sys.argv:
+        BL["on"] = True
+        try:
+            return build_sample_blender()
+        finally:
+            BL["on"] = False
+    return build_sample_pil()
+
+
+def build_sample_blender():
+    """The SAMPLE tab on the Blender art: the pads (big, grey, a light ring; EXP beside each caption) on the left, the selected pad's edits and
+    settings on the right, the dig's progress and the selected pad's details on the LCD. Positions are the ones tools/blender/cd_panel.py draws."""
+    c = BgImage(Image.open(os.path.join(BLDIR, "sample_bg.webp")).convert("RGB"))
+    p = Page("SAMPLE", 3)
+    p.lcd_text("now_playing", 132, 112, 480, size=22, h=32)
+    p.lcd_text("sample_status", 132, 152, 480, size=26, h=38)
+    p.lcd_text("sel_info", 132, 204, 540, size=24, h=34)
+    p.wave()
+    imgs = []                                          # the star on the LCD: in the crate (filled) or not (an outline)
+    for on in (True, False):
+        st = Image.new("RGBA", (56 * 4, 56 * 4), (0, 0, 0, 4))
+        dd = ImageDraw.Draw(st)
+        pts = [(112 + r * math.cos(a), 116 + r * math.sin(a)) for a, r in ((-math.pi / 2 + i * math.pi / 5, 72 if i % 2 == 0 else 31) for i in range(10))]
+        if on: dd.polygon(pts, fill=(10, 36, 16, 255))
+        dd.line(pts + pts[:2], fill=(10, 36, 16, 255 if on else 150), width=9, joint="curve")
+        imgs.append(save(st.resize((56, 56), Image.LANCZOS), "lcd_star_%s.png" % ("on" if on else "off")))
+    trig_def("cd_lcd_star", imgs[0], imgs[1], 56, 56)
+    p.kids.append(entry("star", "cd_lcd_star", {"version": 1, "handleName": "Data"}, "622 100 56 56", remap=P("star"), focus="Yes"))
+    for i in range(8):
+        cx, cy = 120 + (i % 4) * 160, 349 + (i // 4) * 160
+        p.pad("pad_%d" % (i + 1), str(i + 1), "blue" if i < 6 else ("red" if i == 6 else "dark"), cx, cy, sel_index=i)
+        sy = cy + 78
+        p.lcd_text("pad_info_%d" % (i + 1), cx - 72, sy, 128, size=10, h=22, just="horizontallyCentred verticallyCentred", colour="ff9ef0a8")
+        p.lamp("exp_%d" % (i + 1), cx + 60, sy)   # lit while the pad is in the export; ENABLE (below) switches the selected pad
+    xs = [780, 908, 1036, 1164]
+    # SELECTED PAD: move its cut, its settings, its note with LEARN under it; WHOLE RECORD: the chop, the sync, the export
+    for cx, (param, lab) in zip([776, 877, 978, 1079, 1180], [("nudge_bar_back", "<< BAR"), ("nudge_beat_back", "< BEAT"), ("set_here", "SET HERE"),
+                                                              ("nudge_beat_fwd", "BEAT >"), ("nudge_bar_fwd", "BAR >")]):
+        p.key(param, lab, "cream" if param == "set_here" else "dark", cx, 296, 96, 44, size=12)
+    for cx, param in zip(xs[:3], ["pad_len", "quantize", "pad_mode"]):
+        add_knob(p, param, cx, 377, 24)
+        p.lcd_text(param, cx - 56, 420, 112, size=12, h=22, just="horizontallyCentred verticallyCentred", handle="Text", colour="ff9ef0a8")
+    p.lcd_text("base_note", xs[3] - 56, 353, 112, size=14, h=30, just="horizontallyCentred verticallyCentred", handle="Text", colour="ff9ef0a8")   # the selected pad and its note
+    p.key("learn", "LEARN", "cream", xs[3], 405, 112, 44, size=12)
+    p.key("reroll", "RE-ROLL", "cream", 844, 464, 240, 44, size=12)
+    p.key("exp_pad", "DISABLED/ENABLED", "cream", 1100, 464, 240, 44, size=12, toggle=True, lamp="amber")
+    for cx, (param, lab, col, tog) in zip([776, 877, 978, 1079, 1180], [("dig", "CHOP", "red", False), ("auto_dig", "AUTO CHOP", "cream", True),
+                                              ("tempo_lock", "BPM SYNC", "cream", True), ("choke", "CHOKE", "cream", True), ("export", "EXPORT", "red", False)]):
+        p.key(param, lab, col, cx, 568, 96, 44, size=12, toggle=tog, lamp="amber" if tog else None)
+    add_master(p)
+    skin_key(p)
+    p.qgroup((716, 324, 1240, 436), ["pad_len", "quantize", "pad_mode", "base_note"])
+    p.qgroup((40, 248, 700, 614), ["pad_sel", "gain"])
+    return p, c
+
+
+def build_sample_pil():
+    """The record cut into eight pads: the pads (tap to play and select; EXP ticks what EXPORT writes) on the left, the selected pad's
+    edits and the pad settings on the right, the dig's progress and the selected pad's details on the LCD."""
+    c = base_canvas("SAMPLE")
+    p = Page("SAMPLE", 3)
+    M.lcd(c, (40, 82, 1240, 236))
+    M.lt(c, (66, 112), "NOW", 13, dim=True)
+    p.lcd_text("now_playing", 132, 112, 1080, size=22, h=32)
+    M.lt(c, (66, 152), "PADS", 13, dim=True)
+    p.lcd_text("sample_status", 132, 152, 1080, size=26, h=38)
+    c.d.rectangle([66 * S, 174 * S, 1214 * S, 176 * S], fill=M.LCD_DIM)
+    M.lt(c, (66, 204), "EDIT", 13, dim=True)
+    p.lcd_text("sel_info", 132, 204, 1080, size=24, h=34)
+    # the pads: 2 x 4, each a key with its caption under it and an export tick
+    M.brushed(c, (40, 248, 700, 614))
+    M.bracket(c, 60, 680, 266, "PADS  -  PLAY ON THE MPC PADS OR TAP")
+    for i in range(8):
+        cx, cy = 120 + (i % 4) * 160, 326 + (i // 4) * 158
+        p.key("pad_%d" % (i + 1), str(i + 1), "blue" if i < 6 else ("red" if i == 6 else "dark"), cx, cy, 136, 70, size=24)
+        c.r((cx - 74, cy + 40, cx + 74, cy + 64), 3, fill=(24, 40, 30))
+        p.lcd_text("pad_info_%d" % (i + 1), cx - 72, cy + 52, 144, size=12, h=22, just="horizontallyCentred verticallyCentred", colour="ff9ef0a8")
+        p.key("exp_%d" % (i + 1), "EXP", "cream", cx, cy + 92, 64, 24, size=9, toggle=True, lamp="red")
+    # edits and settings
+    M.brushed(c, (716, 248, 1240, 614))
+    M.bracket(c, 732, 1224, 266, "SELECTED PAD  /  SETTINGS")
+    xs = [780, 908, 1036, 1164]
+    for cx, (param, lab, col, tog) in zip(xs, [("dig", "CHOP", "red", False), ("auto_dig", "AUTO CHOP", "cream", True),
+                                              ("reroll", "RE-ROLL", "cream", False), ("set_here", "SET HERE", "cream", False)]):
+        p.key(param, lab, col, cx, 310, 112, 48, size=12, toggle=tog, lamp="amber" if tog else None)
+    for cx, (param, lab) in zip(xs, [("nudge_bar_back", "◄◄ BAR"), ("nudge_beat_back", "◄ BEAT"), ("nudge_beat_fwd", "BEAT ►"), ("nudge_bar_fwd", "BAR ►")]):
+        p.key(param, lab, "dark", cx, 382, 112, 44, size=12)
+    for cx, (param, cap) in zip(xs, [("pad_len", "LENGTH"), ("quantize", "START ON"), ("pad_mode", "MODE"), ("base_note", "PAD NOTE")]):
+        c.t((cx, 432), cap, 9, M.INK, "mm", "tb")
+        M.knob(c, cx, 474, 24, 0.0, None, big=True, numbers=False, only_ruler=True)
+        add_knob(p, param, cx, 474, 24)
+        c.r((cx - 58, 504, cx + 58, 526), 3, fill=(24, 40, 30))
+        p.lcd_text(param, cx - 56, 515, 112, size=12, h=22, just="horizontallyCentred verticallyCentred", handle="Text", colour="ff9ef0a8")
+    for cx, (param, lab, col, tog) in zip(xs, [("tempo_lock", "BPM SYNC", "cream", True), ("learn", "LEARN", "cream", False),
+                                              ("bits24", "24-BIT", "cream", True), ("export", "EXPORT", "red", False)]):
+        p.key(param, lab, col, cx, 578, 112, 44, size=12, toggle=tog, lamp="amber" if tog else None)
+    add_master(p)
+    skin_key(p)
+    p.qgroup((716, 420, 1240, 530), ["pad_len", "quantize", "pad_mode", "base_note"])
+    p.qgroup((40, 248, 700, 614), ["pad_sel", "gain"])
     return p, c
 
 
 def add_keyboard(p):
     # the popup keyboard, shown while `kb` is on: the whole page, the text being typed in a field at its top, the keys below
     ind = ["IndexedEnabling/1/2/%s" % P("kb")]
-    plate_img = Sprite(1280, 628)
-    plate_img.d.rectangle([0, 0, 1280 * S, 628 * S], fill=M.SILK)
-    M.title_rule(plate_img, 44, 1236, 18, "KEYBOARD")
     fx0, fy0, fx1, fy1 = KB_FIELD
-    plate_img.shadow((fx0, fy0, fx1, fy1), 6, 2, 3, 150)
-    plate_img.r((fx0, fy0, fx1, fy1), 6, fill=(26, 22, 20), outline=(60, 60, 58), width=2)
-    plate_img.r((fx0 + 6, fy0 + 6, fx1 - 6, fy1 - 6), 4, fill=(14, 10, 9))
-    plate_img.t((fx0 + 22, (fy0 + fy1) / 2), "TEXT", 11, (128, 70, 26), "lm", "b")
-    plate_img.im.putalpha(255)   # solid: nothing of the page under it shows through
-    pimg = save(plate_img.image(), "kb_plate.png")
+    kbbg = os.path.join(BLDIR, "kb_bg.webp")
+    if BL["on"] and os.path.exists(kbbg):
+        pimg = save(Image.open(kbbg).convert("RGB").resize((1280, 628), Image.LANCZOS).convert("RGBA"), "kb_plate.png")
+    else:
+        plate_img = Sprite(1280, 628)
+        plate_img.d.rectangle([0, 0, 1280 * S, 628 * S], fill=M.SILK)
+        M.title_rule(plate_img, 44, 1236, 18, "KEYBOARD")
+        plate_img.shadow((fx0, fy0, fx1, fy1), 6, 2, 3, 150)
+        plate_img.r((fx0, fy0, fx1, fy1), 6, fill=(26, 22, 20), outline=(60, 60, 58), width=2)
+        plate_img.r((fx0 + 6, fy0 + 6, fx1 - 6, fy1 - 6), 4, fill=(14, 10, 9))
+        plate_img.t((fx0 + 22, (fy0 + fy1) / 2), "TEXT", 11, (128, 70, 26), "lm", "b")
+        plate_img.im.putalpha(255)   # solid: nothing of the page under it shows through
+        pimg = save(plate_img.image(), "kb_plate.png")
     add_def("cd_kbplate", component([entry("Button", "Button", {"version": 1, "onImage": pimg, "offImage": pimg, "buttonId": 1, "numButtonsInGroup": 1, "handleName": "Data"}, "0 0 1280 628")],
                                     actions=[act("Mouse Down", "Q-Link")]))
     p.kids.append(entry("noop", "cd_kbplate", {"version": 1, "handleName": "Data"}, "0 0 1280 628", remap=P("noop"), focus="Yes", ind=ind))
     e = label("Value", "%d %d %d %d" % (fx0 + 90, fy0, fx1 - fx0 - 110, fy1 - fy0), remap=P("query"), just="left verticallyCentred",
-              colour="ffffb042", style="SemiBold", case="Original", h=th(34))
+              colour="ff0a2410" if BL["on"] else "ffffb042", style="SemiBold", case="Original", h=th(34))
     e["bounds"]["additionalInvalidatingHandles"] = list(ind)
     e["bounds"]["version"] = 2
     p.kids.append(e)
@@ -486,9 +803,22 @@ def overlay_defs():
 
 SAMPLE = {"now_playing": "OPEN SESAME - TREVOR NOVA", "status": "STREAMING", "time": "0:42", "search_status": "DONE - 12 RESULTS IN 3.1S", "query": "AMEN BREAK_",
           "genre": "ELECTRONIC", "style": "ACID HOUSE", "decade": "1990s", "region": "EUROPE", "country": "GERMANY", "source": "YOUTUBE", "channel": "NONE - SEE CHANNELS.TXT",
-          "min_len": "ANY", "max_len": "ANY", "music": "OFF"}
+          "min_len": "ANY", "max_len": "15 MIN", "music": "OFF", "sample_status": "94.0 BPM  Am  READY", "sel_info": "PAD 3  1:02.0 - 1:12.2  94.0 BPM  Am",
+          "pad_len": "4 BARS", "quantize": "BAR", "pad_mode": "ONE SHOT", "base_note": "C1", "preset": "ACID HOUSE 1990S GERMANY",
+          **{"pad_info_%d" % i: t for i, t in enumerate(["LOOP 4 BARS Am", "FULL MIX 4 BARS Am", "MELODIC 4 BARS Am", "LOOP 4 BARS C",
+                                                        "LOOP 4 BARS Am", "LOOP 4 BARS F", "BREAK 2 BARS", "WILD SLOW 1 BAR E"], 1)}}
 ROWS = ["01  OPEN SESAME - TREVOR NOVA  1996  4:12", "02  AMEN BREAK - THE WINSTONS  1969  2:05", "03  ACID TRACKS - PHUTURE  1987  6:55", "04  DEEP SPACE - NOVA  1994  5:40",
         "05  MOVE YOUR BODY - MARSHALL  1986  3:30", "06  STRINGS OF LIFE - RHYTHIM  1987  5:12", "07  NO WAY BACK - ADONIS  1986  4:49", "08  (UNTITLED)  1991  7:03"]
+
+
+def hidden(e):
+    """Offline previews: is this one of a set that shows one at a time, and not its turn? (LIBRARY picked, pad 1 selected)"""
+    state = {"source": SRC.LIBRARY, "pad_sel": 0}
+    for i in e["bounds"].get("additionalInvalidatingHandles", []):
+        v = i.split("/")
+        if v[0] == "IndexedEnabling" and LOCK[int(v[3].split()[1])] in state and int(v[1]) != state[LOCK[int(v[3].split()[1])]]:
+            return True
+    return False
 
 
 def preview(pages, tabs):
@@ -503,7 +833,11 @@ def preview(pages, tabs):
             if "--nokb" in sys.argv and (cd["name"] == "noop" or cd["type"].startswith("cd_kb_") or cd["type"] == "cd_kbplate"
                                          or "IndexedEnabling/1/2/%s" % P("kb") in e["bounds"].get("additionalInvalidatingHandles", [])):
                 continue
-            if cd["type"] == "Image" and cd["data"].get("imageType") == "FilmStrip":
+            if hidden(e):
+                continue
+            if cd["type"] == "Image" and cd["data"].get("imageType") == "Regular":
+                im.alpha_composite(Image.open(os.path.join(OUT, cd["data"]["image"])).convert("RGBA").resize((int(w), int(h))), (int(x), int(y)))
+            elif cd["type"] == "Image" and cd["data"].get("imageType") == "FilmStrip":
                 st = Image.open(os.path.join(OUT, cd["data"]["image"])).convert("RGBA")
                 n = cd["data"]["numFrames"]
                 fr = st.crop((0, st.height // n * 6, st.width, st.height // n * 7))
@@ -521,7 +855,7 @@ def preview(pages, tabs):
                     sx, sy, sw, sh = [float(v) for v in sub["bounds"]["bounds"].split()]
                     if sd["type"] == "Button":
                         img = sd["data"]["offImage"]
-                        if "key_" in img or "arrow" in img or "kb_" in img or "row_" in img:
+                        if "key_" in img or "arrow" in img or "kb_" in img or "row_" in img or "pad_" in img or "star_" in img:
                             im.alpha_composite(Image.open(os.path.join(OUT, img)).convert("RGBA"), (int(x + sx), int(y + sy)))
                         elif "kb_plate" in img:
                             im.alpha_composite(Image.open(os.path.join(OUT, img)).convert("RGBA"), (int(x), int(y)))
@@ -542,10 +876,12 @@ def main():
         shutil.rmtree(OUT)
     os.makedirs(OUT)
     pages, tabs = [], []
-    for fn, build in enumerate((build_play, build_filters, build_find)):
+    for fn, build in enumerate((build_play, build_filters, build_find, build_sample)):
         p, c = build()
+        BL["on"] = False
         pages.append(p)
-        tabs.append(p.tab(save(c.im.resize((1280, 628), Image.LANCZOS).convert("RGB"), "bg_%s.png" % p.name.lower())))
+        src = c.bg if isinstance(c, NullCanvas) else c.im
+        tabs.append(p.tab(save(src.resize((1280, 628), Image.LANCZOS).convert("RGB"), "bg_%s.png" % p.name.lower())))
     if "--preview" in sys.argv:
         preview(pages, tabs)          # the sampler look, before the deck look joins it
     # the deck look (tools/skin_deck.py): every tab twice, the `skin` parameter shows one set (one TUI.json, no files to swap; as Xenia)

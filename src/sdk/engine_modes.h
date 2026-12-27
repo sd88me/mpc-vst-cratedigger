@@ -13,6 +13,20 @@
 /* The files that must be executable, relative to the engine folder. python3 is a folder (a private Python): its bin/ holds python3.11. */
 static const char *const ENGINE_EXEC_FILES[] = {"bin/yt-dlp", "bin/ffmpeg", "bin/ffprobe", "bin/yt_dlp_daemon.py"};
 
+/* The engine copies in base that are not the one named keep: what other versions of the plugin left. Only folders called "engine-<version>". */
+static std::vector<std::string> other_engines(const std::string &base, const std::string &keep) {
+    std::vector<std::string> out;
+    if (DIR *d = opendir(base.c_str())) {
+        while (struct dirent *f = readdir(d)) {
+            const std::string n = f->d_name, p = base + "/" + n;
+            struct stat sb;
+            if (n.compare(0, 7, "engine-") == 0 && n != keep && lstat(p.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode)) out.push_back(p);
+        }
+        closedir(d);
+    }
+    return out;
+}
+
 static bool engine_is_file(const std::string &p, mode_t *mode = nullptr) {
     struct stat sb;
     if (stat(p.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) return false;

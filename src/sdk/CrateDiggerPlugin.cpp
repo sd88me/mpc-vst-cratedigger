@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -41,6 +42,13 @@
 #include "params_gen.h"
 #include "varispeed.h"
 #include "label_tints.h"
+#include "sample/session.h"
+#include "sample/pad_player.h"
+#include "sample/pad_notes.h"
+#include "sample/crate.h"
+#include "sample/library.h"
+#include "sample/factory_presets.h"
+#include "sample/spawn_io.h"
 
 extern "C" plugin_api_v2_t *move_plugin_init_v2(const host_api_v1_t *host);
 extern "C" void yt_set_token_file(const char *path);
@@ -53,9 +61,6 @@ extern char **environ;
 #define CD_UID 'C', 'r', 'D', 'g'
 #endif
 #define CD_FOURCC(...) MPC_FOURCC(__VA_ARGS__)   // expands CD_UID before MPC_FOURCC counts its arguments
-#ifndef CD_VERSION
-#define CD_VERSION 2000
-#endif
 
 /* ---- constants ------------------------------------------------------------ */
 static const int BLOCK = 128;             /* core's native block (44.1 kHz, same as Move) */
@@ -63,13 +68,17 @@ static const int RING = 16384;            /* frames, power of two */
 static const int TARGET_FILL = 2048;      /* ~46 ms kept ahead of MPC */
 static const int SLOTS = 8;               /* result rows per page */
 enum { DIM_GENRE, DIM_STYLE, DIM_DECADE, DIM_REGION, DIM_COUNTRY, NDIMS };
-enum { SRC_DISCOGS, SRC_CHANNEL, SRC_YOUTUBE, NSOURCES };
-static const char *const SOURCE_NAMES[NSOURCES] = {"discogs", "channel", "youtube"};
+enum { SRC_DISCOGS, SRC_CHANNEL, SRC_YOUTUBE, SRC_CRATE, SRC_LIBRARY, NSOURCES };
+enum { VIEW_SEARCH, VIEW_CRATE, VIEW_LIBRARY };   /* what the result rows show */
+static const char *const SOURCE_NAMES[NSOURCES] = {"discogs", "channel", "youtube", "crate", "library"};   /* the daemon never sees the last two */
+static const int MAX_PAGES = cd::Crate::MAX / SLOTS;
 static const size_t QUERY_MAX = 48;       /* typed search text, characters */
 static const size_t CHANNELS_MAX = 16;
 /* YOUTUBE tab: the length window (minutes; 0 = any) and the music-only switch, for the channel and YouTube sources. */
 static const int MIN_LENS[] = {0, 1, 2, 3, 5, 10};
-static const int MAX_LENS[] = {0, 5, 6, 10, 15, 20, 30, 60};
+static constexpr int MAX_LENS[] = {0, 5, 6, 10, 15, 20, 30, 60};
+static const int MAX_LEN_15 = 4;
+static_assert(MAX_LENS[MAX_LEN_15] == 15, "the default of MAX LENGTH");
 static const int NMIN_LENS = (int)(sizeof MIN_LENS / sizeof *MIN_LENS), NMAX_LENS = (int)(sizeof MAX_LENS / sizeof *MAX_LENS);
 static const long KEY_REPEAT_MS = 150;
 static const long TAP_GAP_MS = 300;   /* same popup key twice inside this is one tap */
@@ -102,9 +111,10 @@ struct Engine {
     float platter = 0.0f;                 /* the record's angle in degrees, turning while it plays (the deck skin's spinning record) */
     int arm = 0;                          /* the tonearm, 0..255: how far into the track the stylus is (dragging it seeks) */
     int tint = 0;                         /* the centre label's colour, 0..23 (from the cover art when there is one) */
+    unsigned char wave[cd::ENV_COLS];     /* the SAMPLE tab's waveform: per column, zone * 16 + height (0..47) */
     unsigned short art[ART_CELLS];        /* the deck skin's label display: the cover, 16 x 16 dots, each 8-level RGB (art_index) */
-    int source = SRC_DISCOGS;             /* FIND tab: where SEARCH digs */
-    int min_len = 0, max_len = 0;         /* YOUTUBE tab: indices into MIN_LENS / MAX_LENS */
+    int source = SRC_DISCOGS;             /* SOURCES tab: where SEARCH digs */
+    int min_len = 0, max_len = MAX_LEN_15;   /* SOURCES tab: indices into MIN_LENS / MAX_LENS; a new instance leaves mixes and whole sides out */
     bool music = false;                   /* YOUTUBE tab: YouTube Music songs only */
     int chan = 0;                         /* index into channels */
     std::vector<Channel> channels;        /* channels.txt, reloaded when its mtime changes */
@@ -122,6 +132,43 @@ struct Engine {
     bool sync_started = false;            /* MPC Play released the current track */
     std::atomic<bool> transport_playing{false};
     std::atomic<int> transport_edge{0};   /* +1 = MPC started, -1 = MPC stopped; worker consumes */
+    /* SAMPLE tab (src/sample): the pads of the dug record. The session and player belong to the plugin class; set once. */
+    cd::SampleSession *session = nullptr;
+    int pad_sel = 0;                      /* the pad the edit keys act on */
+    bool auto_dig = true;                 /* dig every record as it starts playing */
+    unsigned exp_mask = 0xff;             /* the pads EXPORT writes */
+    bool bits24 = false, tempo_lock = false, choke = true;
+    int quantize = 0;                     /* cd::Quantize */
+    int pad_modes[8] = {};                /* cd::PadMode of each pad: the MODE knob edits the selected pad's */
+    int pad_notes[8] = {36, 37, 38, 39, 40, 41, 42, 43};   /* each pad's MIDI note (pad_notes.h): base_note is the selected pad's */
+    bool learning = false;                /* LEARN: the next note in is the selected pad's */
+    std::string dug_url;                  /* the record the pads came from */
+    cd::Recipe recall;                    /* a loaded project's pads, until the worker hands them to the session */
+    std::string no_auto;                  /* the record on the deck when they came: AUTO CHOP must not replace them with its pads */
+    cd::Record now;                       /* the record last put on the deck, from a search or from the crate */
+    std::string next_url;                 /* the record being made ready while this one plays (prepareNext) */
+    bool crate_play = false;              /* it came from the crate: its pads come back, AUTO CHOP or not */
+    /* MY CRATE and the dig presets (sample/crate.h): copies of what the library thread last read, and what it is asked to write */
+    std::vector<cd::Record> crate;
+    std::vector<cd::Preset> presets = cd::factory_presets();   /* the user's own, then the factory's */
+    size_t own_presets = 0;
+    int view = VIEW_SEARCH;               /* the result rows: the last search, or `list` (the crate, the library) */
+    std::string crate_query;
+    std::vector<cd::Record> list;         /* the crate's records that match it, or what the library search found */
+    /* LIBRARY: the user's own files (sample/library.h); searched and scanned on the library's threads */
+    bool lib_ask = false;                 /* a search is wanted */
+    bool lib_wait = false;                /* ... and not answered yet */
+    cd::LibraryQuery lib_query;
+    int lib_scan = -1;                    /* files looked at by the scan that runs, -1 for none */
+    size_t lib_total = 0, lib_size = 0;   /* tracks that matched, tracks in the index */
+    bool lib_on = false;                  /* LIBRARY has been picked: the drives are looked after from here on */
+    std::vector<std::pair<cd::Record, bool>> star_req;   /* a record to put in (true) or take out */
+    cd::Preset preset_req;                /* to save: named */
+    std::string preset_del;               /* to delete */
+    std::string preset_name;              /* the chosen preset, "" for none */
+    long long del_at = 0;                 /* DELETE was tapped once: a second tap soon after does it */
+    std::string notice;                   /* a line for the search status, until notice_at */
+    long long notice_at = 0;
 };
 typedef Engine Plugin;   /* the helpers below keep their old signatures */
 
@@ -138,7 +185,7 @@ static FILE *g_log;
 
 static std::string core_get(Plugin *p, const char *key) {
     if (!p->core) return std::string();
-    char buf[512];
+    char buf[4096];   /* a file's link can be long */
     int n = p->api->get_param(p->core, key, buf, sizeof buf);
     return n > 0 ? std::string(buf, (size_t)(n < (int)sizeof buf ? n : (int)sizeof buf - 1)) : std::string();
 }
@@ -195,14 +242,43 @@ static std::string json_escape(const char *s) {
 }
 
 /* ---- results -------------------------------------------------------------- */
-static int result_count(Plugin *p) { return std::atoi(core_get(p, "search_count").c_str()); }
+static int result_count(Plugin *p) { return p->view != VIEW_SEARCH ? (int)p->list.size() : std::atoi(core_get(p, "search_count").c_str()); }
 static int page_count(Plugin *p) { int n = result_count(p); return n > 0 ? (n + SLOTS - 1) / SLOTS : 1; }
 
+static cd::Record result_at(Plugin *p, int idx) {
+    if (p->view != VIEW_SEARCH) return idx >= 0 && idx < (int)p->list.size() ? p->list[(size_t)idx] : cd::Record();
+    cd::Record e;
+    e.r.url = core_get_idx(p, "search_result_url_%d", idx);
+    e.r.title = core_get_idx(p, "search_result_title_%d", idx);
+    e.channel = core_get_idx(p, "search_result_channel_%d", idx);
+    e.year = core_get_idx(p, "search_result_year_%d", idx);
+    e.duration = core_get_idx(p, "search_result_duration_%d", idx);
+    e.provider = core_get_idx(p, "search_result_provider_%d", idx);
+    e.art = core_get_idx(p, "search_result_art_%d", idx);
+    return e;
+}
+static std::string full_title(const cd::Record &e) { return e.channel.empty() ? e.r.title : e.r.title + " - " + e.channel; }
+static int crate_find(Plugin *p, const std::string &url) {
+    if (!url.empty()) for (size_t i = 0; i < p->crate.size(); ++i) if (p->crate[i].r.url == url) return (int)i;
+    return -1;
+}
+static void crate_list(Plugin *p) {   /* the rows, after the crate or the text changed */
+    if (p->view != VIEW_CRATE) return;
+    p->list = cd::Crate::matching(p->crate, p->crate_query);
+    p->page = std::max(0, std::min(p->page, page_count(p) - 1));
+}
+static long long now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static void library_ask(Plugin *p);
+static void set_source(Plugin *p, int v) {   /* picking MY CRATE or LIBRARY shows it at once; picking another source brings the last search back */
+    if (v < 0 || v >= NSOURCES || v == p->source) return;
+    const bool lib = v == SRC_LIBRARY, own = lib || v == SRC_CRATE, was = p->source == SRC_CRATE || p->source == SRC_LIBRARY;
+    p->source = v;
+    if (own || was) { p->view = v == SRC_CRATE ? VIEW_CRATE : v == SRC_LIBRARY ? VIEW_LIBRARY : VIEW_SEARCH; p->crate_query.clear(); p->page = 0; if (lib) library_ask(p); else crate_list(p); }
+}
+
 static std::string result_label(Plugin *p, int idx) {
-    std::string t = core_get_idx(p, "search_result_title_%d", idx);
-    std::string ch = core_get_idx(p, "search_result_channel_%d", idx);
-    std::string yr = core_get_idx(p, "search_result_year_%d", idx);
-    std::string du = core_get_idx(p, "search_result_duration_%d", idx);
+    const cd::Record e = result_at(p, idx);
+    const std::string &t = e.r.title, &ch = e.channel, &yr = e.year, &du = e.duration;
     char num[16];
     std::snprintf(num, sizeof num, "%02d  ", idx + 1);
     std::string l = num + (t.empty() ? std::string("(untitled)") : t);
@@ -213,25 +289,53 @@ static std::string result_label(Plugin *p, int idx) {
 }
 
 /* Same two-step protocol as the host's handle_play_result_index_locked(). */
-static bool play_result(Plugin *p, int idx) {
-    std::string url = core_get_idx(p, "search_result_url_%d", idx);
-    if (url.empty()) return false;
-    std::string prov = core_get_idx(p, "search_result_provider_%d", idx);
-    char s[16];
-    std::snprintf(s, sizeof s, "%d", idx);
-    LOG("play_result idx=%d prev_stream_status=%s prev_stream_url=%s\n", idx,
-        core_get(p, "stream_status").c_str(), core_get(p, "stream_url").c_str());
+static bool play_record(Plugin *p, const cd::Record &rec) {
+    if (rec.r.empty()) return false;
+    LOG("play_result prev_stream_status=%s prev_stream_url=%s\n", core_get(p, "stream_status").c_str(), core_get(p, "stream_url").c_str());
+    p->now = rec;
     p->hold = p->sync;
     p->sync_started = false;
     core_set(p, "hold_start", p->hold ? "1" : "0");
-    core_set(p, "stream_provider", prov.empty() ? "youtube" : prov.c_str());
-    core_set(p, "stream_url", url.c_str());
-    core_set(p, "cratedig_result_index", s);
+    core_set(p, "stream_provider", rec.provider.empty() ? "youtube" : rec.provider.c_str());
+    core_set(p, "stream_url", rec.r.url.c_str());
     return true;
 }
+static bool play_result(Plugin *p, int idx) {
+    if (!play_record(p, result_at(p, idx))) return false;
+    p->crate_play = p->view == VIEW_CRATE;
+    if (p->view == VIEW_SEARCH) core_set(p, "cratedig_result_index", std::to_string(idx).c_str());
+    return true;
+}
+static bool on_deck(Plugin *p) { return !core_get(p, "stream_url").empty(); }
+/* the row the record on the deck is in, or -1 */
 static int current_result(Plugin *p) {
-    if (core_get(p, "stream_url").empty()) return -1;
-    return std::atoi(core_get(p, "cratedig_result_index").c_str());
+    if (!on_deck(p)) return -1;
+    if (p->view != VIEW_SEARCH) {
+        for (size_t i = 0; i < p->list.size(); ++i) if (p->list[i].r.url == p->now.r.url) return (int)i;
+        return -1;
+    }
+    const int i = std::atoi(core_get(p, "cratedig_result_index").c_str());
+    return core_get_idx(p, "search_result_url_%d", i) == p->now.r.url ? i : -1;
+}
+/* what the star is about: the record on the deck; with an empty deck, the record the pads came from, else the last one played */
+static cd::Record star_target(Plugin *p) {
+    const cd::Recipe r = !p->recall.empty() ? p->recall : p->session ? p->session->recipe() : cd::Recipe();
+    if (!on_deck(p) && !r.empty() && r.url != p->now.r.url) {
+        const int i = crate_find(p, r.url);
+        if (i >= 0) return p->crate[(size_t)i];
+        cd::Record e;
+        e.provider = r.url.compare(0, 8, "file:///") == 0 ? "file" : "youtube";
+        e.r = r;
+        const int sec = p->session && p->session->ready() ? (int)p->session->duration() : 0;
+        char b[16];
+        std::snprintf(b, sizeof b, "%d:%02d", sec / 60 % 1000, sec % 60);
+        if (sec > 0) e.duration = b;
+        return e;
+    }
+    cd::Record e = p->now;
+    if (!e.r.empty()) e.r.note = full_title(e) + (e.year.empty() ? "" : " (" + e.year + ")") + "\n" + e.r.url;
+    if (!r.empty() && r.url == e.r.url) e.r.cuts = r.cuts;
+    return e;
 }
 
 /* channels.txt: one channel per line, "link-or-@handle-or-UC-id | Name". A leading "any =" or "2020s =" (the old
@@ -285,13 +389,24 @@ static void type_key(Plugin *p, const char *k) {
     else if (k[0] && !k[1] && p->query.size() < QUERY_MAX) p->query += (char)std::tolower((unsigned char)k[0]);
 }
 
-/* find=false: the FILTERS tab, always a Discogs dig on the five filters. find=true: the FIND tab, which also sends the source,
+/* find=false: the FILTERS tab, always a Discogs dig on the five filters. find=true: the SOURCES tab, which also sends the source,
  * the typed text and the chosen channel (the daemon routes on "source"; for Discogs the text joins the filters). */
+static void library_ask(Plugin *p) {
+    cd::LibraryQuery q;
+    q.genre = dim_value(p, DIM_GENRE); q.style = dim_value(p, DIM_STYLE); q.decade = dim_value(p, DIM_DECADE);   /* a file has no country */
+    q.text = p->query;
+    q.min_len = MIN_LENS[p->min_len] * 60; q.max_len = MAX_LENS[p->max_len] * 60;
+    p->lib_query = q;
+    p->lib_ask = p->lib_wait = p->lib_on = true;
+}
 static void do_search(Plugin *p, bool find) {
-    if (!p->core) return;
-    int src = find ? p->source : SRC_DISCOGS;
+    int src = find || p->source == SRC_LIBRARY ? p->source : SRC_DISCOGS;   /* with LIBRARY picked, the filters dig in it from every tab */
     std::string q = find ? p->query : std::string();
     while (!q.empty() && q.back() == ' ') q.pop_back();
+    p->view = src == SRC_CRATE ? VIEW_CRATE : src == SRC_LIBRARY ? VIEW_LIBRARY : VIEW_SEARCH;
+    if (src == SRC_LIBRARY) { p->page = 0; library_ask(p); return; }
+    if (p->view == VIEW_CRATE) { p->page = 0; p->crate_query = q; crate_list(p); return; }   /* the crate is here: nothing to ask the daemon */
+    if (!p->core) return;
     std::string chan = src == SRC_CHANNEL && p->chan < (int)p->channels.size() ? p->channels[p->chan].link : std::string();
     std::string json = std::string("{\"genre\":\"") + json_escape(dim_value(p, DIM_GENRE)) +
                        "\",\"style\":\"" + json_escape(dim_value(p, DIM_STYLE)) +
@@ -326,7 +441,92 @@ static void transport_edge_locked(Plugin *p, bool playing) {
     }
 }
 
+/* the SAMPLE tab's pad lengths, in beats: half a bar .. 8 bars */
+static const int PAD_BEATS[] = {2, 4, 8, 16, 32};
+static const int NPAD_BEATS = 5;
+static int pad_len_index(Plugin *p) {
+    const int b = p->session ? p->session->lengthBeats(p->pad_sel) : 16;
+    int best = 0;
+    for (int k = 1; k < NPAD_BEATS; ++k) if (std::abs(PAD_BEATS[k] - b) < std::abs(PAD_BEATS[best] - b)) best = k;
+    return best;
+}
+
+/* ---- dig presets: the filters, FIND's settings and the SAMPLE tab's switches, by name ------------------------------------------- */
+static std::map<std::string, std::string> settings_now(Plugin *p) {
+    std::map<std::string, std::string> v;
+    v["genre"] = dim_value(p, DIM_GENRE); v["style"] = dim_value(p, DIM_STYLE); v["decade"] = dim_value(p, DIM_DECADE);
+    v["region"] = dim_value(p, DIM_REGION); v["country"] = dim_value(p, DIM_COUNTRY);
+    v["source"] = SOURCE_NAMES[p->source];
+    v["channel"] = p->source == SRC_CHANNEL && p->chan < (int)p->channels.size() ? p->channels[(size_t)p->chan].link : "";
+    v["min_len"] = std::to_string(MIN_LENS[p->min_len]); v["max_len"] = std::to_string(MAX_LENS[p->max_len]);
+    v["music"] = p->music ? "1" : "0";
+    v["text"] = p->query;
+    v["auto_chop"] = p->auto_dig ? "1" : "0"; v["bpm_sync"] = p->tempo_lock ? "1" : "0"; v["choke"] = p->choke ? "1" : "0";
+    v["start_on"] = std::to_string(p->quantize);
+    return v;
+}
+static void preset_apply(Plugin *p, const cd::Preset &q) {
+    auto get = [&](const char *k, std::string &out) { auto it = q.v.find(k); if (it == q.v.end()) return false; out = it->second; return true; };
+    std::string t;
+    const struct { int d; const char *k; } DIMS[NDIMS] = {{DIM_GENRE, "genre"}, {DIM_STYLE, "style"}, {DIM_DECADE, "decade"}, {DIM_REGION, "region"}, {DIM_COUNTRY, "country"}};
+    for (const auto &m : DIMS) {   /* in this order: the style list follows the genre, the countries the region */
+        if (!get(m.k, t)) continue;
+        int at = 0;
+        const int was = p->dim[m.d], n = dim_count(p, m.d);
+        for (int i = 0; i < n; ++i) { p->dim[m.d] = i; if (t == dim_value(p, m.d)) { at = i; break; } }
+        p->dim[m.d] = was;
+        set_dim(p, m.d, at);
+    }
+    if (get("source", t)) for (int i = 0; i < NSOURCES; ++i) if (t == SOURCE_NAMES[i]) set_source(p, i);
+    if (get("channel", t) && !t.empty()) for (size_t i = 0; i < p->channels.size(); ++i) if (p->channels[i].link == t) p->chan = (int)i;
+    if (get("min_len", t)) for (int i = 0; i < NMIN_LENS; ++i) if (t == std::to_string(MIN_LENS[i])) p->min_len = i;
+    if (get("max_len", t)) for (int i = 0; i < NMAX_LENS; ++i) if (t == std::to_string(MAX_LENS[i])) p->max_len = i;
+    if (get("music", t)) p->music = t == "1";
+    if (get("text", t)) p->query = t.substr(0, QUERY_MAX);
+    if (get("auto_chop", t)) p->auto_dig = t == "1";
+    if (get("bpm_sync", t)) p->tempo_lock = t == "1";
+    if (get("choke", t)) p->choke = t == "1";
+    if (get("start_on", t)) p->quantize = t == "1" ? 1 : t == "2" ? 2 : 0;
+}
+static bool preset_is(const cd::Preset &q, const std::map<std::string, std::string> &now) {   /* do the settings it names stand as it has them? */
+    for (const auto &kv : q.v) { auto it = now.find(kv.first); if (it != now.end() && it->second != kv.second) return false; }
+    return true;
+}
+static int preset_index(Plugin *p) {   /* 1.. for the chosen one, 0 for none */
+    if (!p->preset_name.empty()) for (size_t i = 0; i < p->presets.size(); ++i) if (p->presets[i].name == p->preset_name) return (int)i + 1;
+    return 0;
+}
+static void preset_pick(Plugin *p, int i) {
+    p->del_at = 0;
+    if (i < 1 || i > (int)p->presets.size()) { p->preset_name.clear(); return; }
+    p->preset_name = p->presets[(size_t)i - 1].name;
+    preset_apply(p, p->presets[(size_t)i - 1]);
+    LOG("preset '%s'\n", p->preset_name.c_str());
+}
+static std::string preset_title(Plugin *p) {   /* a name from what it digs: "ACID HOUSE 1990S GERMANY", "YOUTUBE AMEN BREAK" */
+    std::string t;
+    auto put = [&](const std::string &x) { if (!x.empty() && x != "Any") t += (t.empty() ? "" : " ") + x; };
+    if (p->source == SRC_CHANNEL && p->chan < (int)p->channels.size()) put(p->channels[(size_t)p->chan].name);
+    else if (p->source == SRC_YOUTUBE) put("YOUTUBE");
+    else {   /* the filters: FILTERS digs Discogs with them whatever the source */
+        put(dim_value(p, DIM_STYLE)[0] ? dim_value(p, DIM_STYLE) : dim_value(p, DIM_GENRE));
+        put(dim_value(p, DIM_DECADE));
+        put(dim_value(p, DIM_COUNTRY)[0] ? dim_value(p, DIM_COUNTRY) : dim_value(p, DIM_REGION));
+        if (t.empty() && p->source == SRC_CRATE) put("MY CRATE");
+        if (p->source == SRC_LIBRARY) t = t.empty() ? "LIBRARY" : "LIBRARY " + t;
+    }
+    put(p->query);
+    return t.empty() ? "ANYTHING" : upper(t).substr(0, 40);
+}
+static const long long DEL_MS = 3000;
+static const int MENU_SLOTS = cd::PresetBook::MAX + 64;   /* the user's and the factory's; fixed for good: it is the parameter's range */
+
 static int stepper_count(Plugin *p, int i) {
+    if (i == P_PRESET) return (int)p->presets.size() + 1;
+    if (i == P_PAD_SEL) return cd::NPADS;
+    if (i == P_PAD_LEN) return NPAD_BEATS;
+    if (i == P_QUANTIZE || i == P_PAD_MODE) return 3;
+    if (i == P_BASE_NOTE) return 128;
     if (i == P_PAGE) return page_count(p);
     if (i == P_SOURCE) return NSOURCES;
     if (i == P_CHANNEL) return p->channels.empty() ? 1 : (int)p->channels.size();
@@ -336,6 +536,12 @@ static int stepper_count(Plugin *p, int i) {
     return dim_count(p, i);
 }
 static int stepper_index(Plugin *p, int i) {
+    if (i == P_PRESET) return preset_index(p);
+    if (i == P_PAD_SEL) return p->pad_sel;
+    if (i == P_PAD_LEN) return pad_len_index(p);
+    if (i == P_QUANTIZE) return p->quantize;
+    if (i == P_PAD_MODE) return p->pad_modes[p->pad_sel];
+    if (i == P_BASE_NOTE) return p->pad_notes[p->pad_sel];
     if (i == P_PAGE) return p->page;
     if (i == P_SOURCE) return p->source;
     if (i == P_CHANNEL) return p->chan;
@@ -345,11 +551,18 @@ static int stepper_index(Plugin *p, int i) {
     return i >= 0 && i < NDIMS ? p->dim[i] : 0;
 }
 static void stepper_set(Plugin *p, int i, int v) {
+    auto clampi = [](int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; };
+    if (i == P_PRESET) { if (v != preset_index(p)) preset_pick(p, v); return; }   /* an echo of the chosen one changes nothing */
+    if (i == P_PAD_SEL) { p->pad_sel = clampi(v, 0, cd::NPADS - 1); return; }
+    if (i == P_PAD_LEN) { if (p->session && v != pad_len_index(p)) p->session->setLength(p->pad_sel, PAD_BEATS[clampi(v, 0, NPAD_BEATS - 1)]); return; }
+    if (i == P_QUANTIZE) { p->quantize = clampi(v, 0, 2); return; }
+    if (i == P_PAD_MODE) { p->pad_modes[p->pad_sel] = clampi(v, 0, 2); return; }
+    if (i == P_BASE_NOTE) { cd::set_pad_note(p->pad_notes, p->pad_sel, clampi(v, 0, 127)); return; }
     if (i == P_PAGE) {
         int n = page_count(p);
         p->page = v < 0 ? 0 : v > n - 1 ? n - 1 : v;
     } else if (i == P_SOURCE) {
-        p->source = v < 0 ? 0 : v > NSOURCES - 1 ? NSOURCES - 1 : v;
+        set_source(p, v < 0 ? 0 : v > NSOURCES - 1 ? NSOURCES - 1 : v);
     } else if (i == P_CHANNEL) {
         int n = stepper_count(p, i);
         p->chan = v < 0 ? 0 : v > n - 1 ? n - 1 : v;
@@ -418,6 +631,19 @@ static std::string stream_text(Plugin *p) {
 /* SEARCH readout: progress, the result count, or the cause. Search causes arrive from the core already worded for
  * this line ("Discogs rejected the token (HTTP 401)", "No playable video in 12 releases tried, ..."). */
 static std::string search_text(Plugin *p) {
+    if (!p->notice.empty() && now_ms() < p->notice_at) return p->notice;
+    if (p->view == VIEW_LIBRARY) {
+        const std::string scan = p->lib_scan > 0 ? " - SCANNING " + std::to_string(p->lib_scan) : p->lib_scan == 0 ? " - SCANNING" : "";
+        if (!p->lib_size) return p->lib_scan >= 0 ? "LIBRARY" + scan : p->lib_wait ? "LIBRARY..." : "NO MUSIC FOUND ON YOUR DRIVES";
+        if (p->lib_wait) return "LIBRARY...";
+        return "LIBRARY - " + (p->lib_total ? std::to_string(p->list.size()) + " OF " + std::to_string(p->lib_total) : std::string("NO MATCH")) + scan;
+    }
+    if (p->view == VIEW_CRATE) {
+        const size_t n = p->list.size();
+        if (p->crate.empty()) return "CRATE EMPTY - STAR A RECORD TO KEEP IT";
+        if (!p->crate_query.empty()) return clip("MY CRATE - " + std::to_string(n) + " WITH " + upper(p->crate_query), 46);
+        return "MY CRATE - " + std::to_string(n) + (n == 1 ? " RECORD" : " RECORDS");
+    }
     std::string st = core_get(p, "search_status");
     if (st == "done") {
         std::string n = core_get(p, "search_count"), ms = core_get(p, "search_elapsed_ms");
@@ -436,24 +662,87 @@ static std::string search_text(Plugin *p) {
 }
 
 /* NOW PLAYING: the track, or when its stream failed, the track and yt-dlp's reason. */
-static std::string now_playing_text(Plugin *p, int c) {
-    std::string t = core_get_idx(p, "search_result_title_%d", c), ch = core_get_idx(p, "search_result_channel_%d", c);
-    std::string title = ch.empty() ? t : t + " - " + ch;
+static std::string now_playing_text(Plugin *p) {
+    const std::string &t = p->now.r.title, title = full_title(p->now);
     std::string st = core_get(p, "stream_status");
     std::string err = st == "eof" || st == "unavailable" ? tidy_error(core_get(p, "stream_error")) : std::string();
     if (err.empty()) return title;
     return clip(t, 28) + "  |  " + clip(err, 52);
 }
 
+/* ---- SAMPLE tab text ---------------------------------------------------------------------------- */
+static std::string note_name(int n) {
+    static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return std::string(N[((n % 12) + 12) % 12]) + std::to_string(n / 12 - 2);   /* the MPC's octaves: 36 = C1 */
+}
+static std::string beats_text(int beats) {
+    if (beats == 2) return "1/2 BAR";
+    if (beats == 4) return "1 BAR";
+    return std::to_string(beats / 4) + " BARS";
+}
+static std::string mmss(double t) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%d:%04.1f", (int)t / 60, t - 60 * (int)(t / 60));
+    return b;
+}
+static std::string pad_text(Plugin *p, int k) {   /* a pad's caption: "MELODIC  4 BARS  AM" */
+    if (!p->session || !p->session->ready()) return "";
+    const std::vector<cd::Pad> pads = p->session->pads();
+    if (k >= (int)pads.size()) return "";
+    const cd::Pad &q = pads[(size_t)k];
+    std::string t = std::string(cd::role_name(q.role));
+    if (q.mod == cd::MOD_REVERSE) t += " REV";
+    if (q.mod == cd::MOD_SLOW) t += " SLOW";
+    t += "  " + beats_text(p->session->lengthBeats(k));
+    const std::string key = cd::key_name(q.key);
+    if (!key.empty()) t += "  " + key;
+    return t;
+}
+static std::string sample_status_text(Plugin *p) {
+    if (p->learning) return "LEARN: HIT THE PAD FOR PAD " + std::to_string(p->pad_sel + 1);
+    if (!p->session) return "PREPARING ENGINE";
+    const std::string s = p->session->status();
+    if (!s.empty()) {
+        const bool next = p->session->ready() && p->session->prepared(p->next_url) && s.size() > 5 && s.compare(s.size() - 5, 5, "READY") == 0;
+        return clip(next ? s + ", NEXT TOO" : s, 46);
+    }
+    return on_deck(p) ? "TAP CHOP TO MAKE PADS" : "PLAY A RECORD TO CHOP IT";
+}
+static std::string sel_text(Plugin *p) {
+    if (!p->session || !p->session->ready()) return "PAD " + std::to_string(p->pad_sel + 1);
+    const std::vector<cd::Pad> pads = p->session->pads();
+    if (p->pad_sel >= (int)pads.size()) return "";
+    const cd::Pad &q = pads[(size_t)p->pad_sel];
+    const cd::Analysis a = p->session->analysis();
+    char b[96];
+    const double len = q.end - q.start;
+    const double bpm = len > 0 ? p->session->lengthBeats(p->pad_sel) * 60.0 / len : 0;
+    std::snprintf(b, sizeof b, "PAD %d  %s - %s  %.1f BPM  %s", p->pad_sel + 1, mmss(q.start).c_str(), mmss(q.end).c_str(), bpm,
+                  cd::key_name(q.key).c_str());
+    (void)a;
+    return b;
+}
+
 static std::string display(Plugin *p, int i) {
     switch (PARAMS[i].type) {
     case T_STEPPER:
+        if (i == P_PRESET) {
+            const int k = preset_index(p);
+            if (k && now_ms() - p->del_at < DEL_MS) return "TAP DELETE AGAIN";
+            if (!k) return "NO PRESET";
+            return p->preset_name + (preset_is(p->presets[(size_t)k - 1], settings_now(p)) ? "" : " *");   /* changed since */
+        }
+        if (i == P_PAD_SEL) return "PAD " + std::to_string(p->pad_sel + 1);
+        if (i == P_PAD_LEN) return beats_text(PAD_BEATS[pad_len_index(p)]);
+        if (i == P_QUANTIZE) { static const char *const Q[3] = {"OFF", "BEAT", "BAR"}; return Q[p->quantize]; }
+        if (i == P_PAD_MODE) { static const char *const M[3] = {"ONE SHOT", "HOLD", "LOOP"}; return M[p->pad_modes[p->pad_sel]]; }
+        if (i == P_BASE_NOTE) return "PAD " + std::to_string(p->pad_sel + 1) + "  " + note_name(p->pad_notes[p->pad_sel]);
         if (i == P_PAGE) {
             char s[32];
             std::snprintf(s, sizeof s, "PAGE %d / %d", p->page + 1, page_count(p));
             return s;
         } else if (i == P_SOURCE) {
-            return upper(SOURCE_NAMES[p->source]);
+            return p->source == SRC_CRATE ? "MY CRATE" : upper(SOURCE_NAMES[p->source]);
         } else if (i == P_MIN_LEN || i == P_MAX_LEN) {
             int m = i == P_MIN_LEN ? MIN_LENS[p->min_len] : MAX_LENS[p->max_len];
             return m ? std::to_string(m) + " MIN" : std::string("ANY");
@@ -475,6 +764,13 @@ static std::string display(Plugin *p, int i) {
     }
     case T_TOGGLE:
         if (i == P_SKIN) return p->skin ? "DECK" : "SAMPLER";
+        if (i == P_AUTO_DIG) return p->auto_dig ? "ON" : "OFF";
+        if (i == P_BITS24) return p->bits24 ? "24-BIT" : "16-BIT";
+        if (i == P_TEMPO_LOCK) return p->tempo_lock ? "ON" : "OFF";
+        if (i == P_CHOKE) return p->choke ? "ON" : "OFF";
+        if (i == P_STAR) return crate_find(p, star_target(p).r.url) >= 0 ? "ON" : "OFF";
+        if (i == P_EXP_PAD) return (p->exp_mask >> p->pad_sel) & 1 ? "ENABLED" : "DISABLED";
+        if (i >= P_EXP_1 && i <= P_EXP_8) return (p->exp_mask >> (i - P_EXP_1)) & 1 ? "ON" : "OFF";
         return p->x2 ? "16%" : "8%";
     case T_ANIM: return "";   /* moves many times a second: no text, so no display updates */
     case T_SLOT: {
@@ -486,11 +782,12 @@ static std::string display(Plugin *p, int i) {
         if (i == P_SYNC_STATE) return p->sync ? "SYNC ON" : "SYNC OFF";
         if (i == P_TIME) return core_get(p, "playback_time");
         if (i == P_SEARCH_STATUS) return search_text(p);
+        if (i == P_SAMPLE_STATUS) return sample_status_text(p);
+        if (i >= P_PAD_INFO_1 && i <= P_PAD_INFO_8) return pad_text(p, i - P_PAD_INFO_1);
+        if (i == P_SEL_INFO) return sel_text(p);
         if (i == P_QUERY) return p->query.empty() ? std::string(p->kb ? "_" : "TAP TO TYPE") : upper(p->query) + (p->kb ? "_" : "");
         if (i == P_NOW_PLAYING) {
-            int c = current_result(p);
-            if (c < 0) return "";
-            return now_playing_text(p, c);
+            return on_deck(p) ? now_playing_text(p) : full_title(star_target(p));   // stopped: still the record the pads came from
         }
         return "";
     default:
@@ -561,11 +858,11 @@ static int fetch_cover(const std::string &engine, const std::string &url, unsign
     return pick_tint(px, ART_CELLS);
 }
 
-/* The picture to take the label colour from: the Discogs cover, or the YouTube thumbnail of the video. Under lock. */
-static std::string cover_url(Plugin *p, int idx) {
-    std::string art = core_get_idx(p, "search_result_art_%d", idx);
-    if (!art.empty()) return art;
-    const std::string url = core_get_idx(p, "search_result_url_%d", idx);
+/* The picture to take the label colour from: the Discogs cover, or the YouTube thumbnail of the video. */
+static std::string cover_url(const cd::Record &e) {
+    if (!e.art.empty()) return e.art;
+    if (e.provider == "file") return "";
+    const std::string &url = e.r.url;
     const size_t v = url.find("v=");
     if (v == std::string::npos) return "";
     std::string id = url.substr(v + 2, 11);
@@ -589,11 +886,14 @@ static std::string locate_engine(std::string &error, bool &legacy) {
         if (can_run(src)) return src;
     }
     /* The plugin's drive cannot run programs (exFAT): keep a copy where it can. Stamped, so a new plugin version replaces it. */
-    char stamp[32];
-    std::snprintf(stamp, sizeof stamp, "engine-%d", CD_VERSION);
+    const std::string stamp = "engine-" CD_VERSION_TEXT;
     for (const char *base : {"/sdcard/vst/.cd-sdk", "/data/cratedigger", "/tmp/cratedigger"}) {
         std::string dest = std::string(base) + "/" + stamp;
         if (can_run(dest)) return dest;
+        for (const std::string &old : other_engines(base, stamp)) {   /* over 100 MB each */
+            LOG("removing the engine copy of another version: %s\n", old.c_str());
+            run({"rm", "-rf", old});
+        }
         if (!run({"mkdir", "-p", dest})) { LOG("cannot create %s\n", dest.c_str()); continue; }
         LOG("copying the engine bundle from %s to %s\n", src.c_str(), dest.c_str());
         if (!run({"cp", "-a", src + "/.", dest})) LOG("copying to %s failed\n", dest.c_str());
@@ -625,11 +925,13 @@ mpc::PluginInfo makeInfo()
 
 /* the sticky (lit) buttons: TRANSPORT SYNC, SOURCE x3, MUSIC ONLY. Their value is the state. */
 static bool is_sticky(int i) {
-    return i == P_TRANSPORT_SYNC || (i >= P_SOURCE_DISCOGS && i <= P_MUSIC_BTN) || i == P_SPEED_33 || i == P_SPEED_45;
+    return i == P_SOURCE_CRATE || i == P_SOURCE_LIBRARY || i == P_TRANSPORT_SYNC || (i >= P_SOURCE_DISCOGS && i <= P_MUSIC_BTN) || i == P_SPEED_33 || i == P_SPEED_45;
 }
 static bool sticky_on(Engine *p, int i) {
     if (i == P_TRANSPORT_SYNC) return p->sync;
     if (i == P_MUSIC_BTN) return p->music;
+    if (i == P_SOURCE_CRATE) return p->source == SRC_CRATE;
+    if (i == P_SOURCE_LIBRARY) return p->source == SRC_LIBRARY;
     if (i == P_SPEED_33 || i == P_SPEED_45) return p->speed45 == (i == P_SPEED_45);
     return p->source == i - P_SOURCE_DISCOGS;
 }
@@ -651,6 +953,8 @@ static int clock_seconds(const std::string &t) {
     return n == 3 ? a * 3600 + b * 60 + c : n == 2 ? a * 60 + b : 0;
 }
 
+static_assert(MENU_SLOTS == 128, "the PRESET parameter's range");
+
 class CrateDigger : public mpc::Plugin
 {
 public:
@@ -667,9 +971,10 @@ public:
             case T_STEPPER:
             {
                 int mx = i == P_GENRE ? N_CRATEDIG_GENRES : i == P_STYLE ? maxStyle : i == P_DECADE ? N_CRATEDIG_DECADES
-                       : i == P_REGION ? N_CRATEDIG_REGIONS : i == P_COUNTRY ? maxCountry : i == P_PAGE ? 3 : i == P_SOURCE ? NSOURCES
-                       : i == P_CHANNEL ? (int)CHANNELS_MAX : i == P_MIN_LEN ? NMIN_LENS : i == P_MAX_LEN ? NMAX_LENS : 2;
-                addParam(mpc::intParam(s.key, s.name, 0, mx - 1, 0));
+                       : i == P_REGION ? N_CRATEDIG_REGIONS : i == P_COUNTRY ? maxCountry : i == P_PAGE ? MAX_PAGES : i == P_PRESET ? MENU_SLOTS + 1 : i == P_SOURCE ? NSOURCES
+                       : i == P_CHANNEL ? (int)CHANNELS_MAX : i == P_MIN_LEN ? NMIN_LENS : i == P_MAX_LEN ? NMAX_LENS
+                       : i == P_PAD_SEL ? cd::NPADS : i == P_PAD_LEN ? NPAD_BEATS : i == P_QUANTIZE || i == P_PAD_MODE ? 3 : i == P_BASE_NOTE ? 128 : 2;
+                addParam(mpc::intParam(s.key, s.name, 0, mx - 1, i == P_BASE_NOTE ? 36 : i == P_PAD_LEN ? 3 : i == P_MAX_LEN ? MAX_LEN_15 : 0));
                 stepMax_[i] = mx - 1;
                 break;
             }
@@ -686,12 +991,19 @@ public:
             default: addParam(mpc::intParam(s.key, s.name, 0, 1, 0)); break;             // triggers, option, slots
             }
         }
+        // the MPC's own PRESET menu: "Default" (it changes nothing) and a slot per saved dig preset. The number of slots is fixed when the plugin
+        // loads; the names are asked for each time (cdDispatcher)
+        addProgram("Default", {});
+        for (int i = 0; i < MENU_SLOTS; ++i) addProgram("-", {});
         shown_.assign((size_t)NPARAMS, std::string());
         held_ = new std::atomic<bool>[(size_t)NPARAMS];
         release_ = new std::atomic<bool>[(size_t)NPARAMS];
         last_ = new float[(size_t)NPARAMS];
         for (int i = 0; i < NPARAMS; ++i) { held_[i].store(false); release_[i].store(false); last_[i] = 0.0f; }
         art_blank(e_.art);
+        std::memset(e_.wave, 0, sizeof e_.wave);
+        session_.reset(new cd::SampleSession(bank_));
+        e_.session = session_.get();
         e_.api = move_plugin_init_v2(nullptr);
         skinFile_ = mpc::pluginFolder() + "/cratedigger-skin.txt";   // the skin switch: one setting for every instance and project
         e_.skin = readSkin();
@@ -703,6 +1015,10 @@ public:
     {
         quit_.store(true);
         if (worker_.joinable()) worker_.join();
+        if (library_.joinable()) library_.join();   // the worker starts it
+        if (scan_.joinable()) scan_.join();
+        e_.session = nullptr;
+        session_.reset();   // its thread stops before the pads' buffers go (bank_)
         if (coverThread_.joinable()) coverThread_.join();
         if (e_.core) e_.api->destroy_instance(e_.core);
         delete[] held_;
@@ -746,6 +1062,38 @@ public:
         }
         else   // varispeed, as a turntable (varispeed.h)
             used = varispeed_read(e_.ring, RING - 1, r, avail, frac_, rate, l, rr, n, pkL, pkR);
+        // the SAMPLE pads: the MPC's pads (each its own MIDI note) and the screen's
+        {
+            cd::PadPlayer::Event ev[64];
+            int nev = 0;
+            int notes[cd::NPADS];
+            for (int k = 0; k < cd::NPADS; ++k) notes[k] = padNote_[k].load(std::memory_order_relaxed);
+            for (int k = 0; k < ctx.numMidiEvents && nev < 64; ++k)
+            {
+                const mpc::MidiEvent &m = ctx.midi[k];
+                if (!m.isNoteOn() && !m.isNoteOff()) continue;
+                const int note = m.data[1];
+                if (m.isNoteOn() && learn_.load(std::memory_order_relaxed)) { learn_.store(false); learned_.store(note); continue; }
+                const int pad = cd::pad_for_note(notes, note);
+                if (pad < 0) continue;
+                cd::PadPlayer::Event &e = ev[nev++];
+                e.offset = m.sampleOffset;
+                e.pad = pad;
+                e.on = m.isNoteOn();
+                e.vel = m.data[2] / 127.0f;
+                if (e.on) hitPad_.store(e.pad, std::memory_order_relaxed);   // the screen follows the pad you hit
+            }
+            cd::Clock clk;
+            clk.valid = ctx.transport.valid && ctx.transport.tempoValid;
+            clk.playing = ctx.transport.playing && ctx.transport.ppqValid;
+            clk.bpm = ctx.transport.bpm;
+            clk.ppq = ctx.transport.ppqPos;
+            float *pl = ctx.outputs[0], *pr = ctx.outputs[1];
+            const float g = gainNow_.load(std::memory_order_relaxed);
+            player_.gain.store(g, std::memory_order_relaxed);
+            player_.process(pl, pr, n, ctx.sampleRate, clk, ev, nev);
+            for (int k = 0; k < n; ++k) { pkL = std::max(pkL, std::fabs(pl[k])); pkR = std::max(pkR, std::fabs(pr[k])); }
+        }
         // the level meter: the block peak, falling away between blocks (read by the worker, which tells the host)
         peakL_.store(std::max(pkL, peakL_.load() * 0.96f));
         peakR_.store(std::max(pkR, peakR_.load() * 0.96f));
@@ -767,6 +1115,7 @@ public:
                 pendingAt_.store(nowMs());
                 return;
             }
+            if (index == P_PRESET && loading_.load()) return;   // a project carries its own settings: which preset they came from is not in it
             stepper_set(&e_, index, stepTarget(index, plain));
             dirty_.store(true);
             return;
@@ -785,6 +1134,7 @@ public:
             }
             char b[32];
             e_.gain = plain;
+            gainNow_.store(plain);   // the pads follow GAIN too
             std::snprintf(b, sizeof b, "%.3f", plain);
             core_set(&e_, "gain", b);
             return;
@@ -803,6 +1153,33 @@ public:
             {   // global, not part of a project: a project load leaves it alone (the worker re-asserts it)
                 const int v = plain >= 0.5f ? 1 : 0;
                 if (!loading_.load() && v != e_.skin) { e_.skin = v; skinDirty_.store(true); }
+                return;
+            }
+            if (index == P_STAR)
+            {
+                if (loading_.load()) return;   // the crate is not part of a project
+                const cd::Record t = star_target(&e_);
+                const bool in = crate_find(&e_, t.r.url) >= 0, on = plain >= 0.5f;
+                if (!t.r.empty() && in != on) e_.star_req.push_back({t, on});
+                dirty_.store(true);
+                return;
+            }
+            if (index == P_AUTO_DIG) { e_.auto_dig = plain >= 0.5f; dirty_.store(true); return; }
+            if (index == P_EXP_PAD)
+            {
+                const unsigned bit = 1u << e_.pad_sel;
+                e_.exp_mask = plain >= 0.5f ? (e_.exp_mask | bit) : (e_.exp_mask & ~bit);
+                dirty_.store(true);
+                return;
+            }
+            if (index == P_BITS24) { e_.bits24 = plain >= 0.5f; dirty_.store(true); return; }
+            if (index == P_CHOKE) { e_.choke = plain >= 0.5f; player_.choke.store(e_.choke); dirty_.store(true); return; }
+            if (index == P_TEMPO_LOCK) { e_.tempo_lock = plain >= 0.5f; player_.lock.store(e_.tempo_lock); dirty_.store(true); return; }
+            if (index >= P_EXP_1 && index <= P_EXP_8)
+            {
+                const unsigned bit = 1u << (index - P_EXP_1);
+                e_.exp_mask = plain >= 0.5f ? (e_.exp_mask | bit) : (e_.exp_mask & ~bit);
+                dirty_.store(true);
                 return;
             }
             e_.x2 = plain >= 0.5f;   // P_PITCH_X2: part of the project, like the fader
@@ -837,14 +1214,54 @@ public:
     void saveExtraState(std::vector<uint8_t> &out) override
     {
         std::lock_guard<std::mutex> lk(e_.lock);
-        const std::string s = "q=" + e_.query;
+        std::string s = "pm=";
+        for (int k = 0; k < 8; ++k) s += (char)('0' + e_.pad_modes[k]);
+        s += ";pn=";
+        for (int k = 0; k < 8; ++k) s += (k ? "," : "") + std::to_string(e_.pad_notes[k]);
+        {   // the record the pads came from and where they sit in it, with its length first (it holds free text)
+            const cd::Recipe r = !e_.recall.empty() ? e_.recall : session_ ? session_->recipe() : cd::Recipe();
+            const std::string t = r.empty() ? "" : r.text();
+            if (!t.empty() && t.size() < 8000) s += ";rc=" + std::to_string(t.size()) + ":" + t;
+        }
+        s += ";q=" + e_.query;
         out.assign(s.begin(), s.end());
     }
     void loadExtraState(const uint8_t *data, size_t size) override
     {
-        if (!data || size < 2 || std::memcmp(data, "q=", 2) != 0) return;
+        if (!data || size < 2) return;
         std::lock_guard<std::mutex> lk(e_.lock);
-        e_.query = std::string(reinterpret_cast<const char *>(data) + 2, size - 2).substr(0, QUERY_MAX);
+        const char *c = reinterpret_cast<const char *>(data);
+        if (size >= 12 && std::memcmp(c, "pm=", 3) == 0 && c[11] == ';')
+        {   // each pad's mode, then the query
+            for (int k = 0; k < 8; ++k) e_.pad_modes[k] = c[3 + k] >= '0' && c[3 + k] <= '2' ? c[3 + k] - '0' : 0;
+            c += 12; size -= 12;
+        }
+        std::string rest(c, size);
+        if (rest.compare(0, 3, "pn=") == 0)
+        {   // each pad's note
+            int v[8];
+            const size_t end = rest.find(';');
+            if (end == std::string::npos) return;
+            if (std::sscanf(rest.c_str(), "pn=%d,%d,%d,%d,%d,%d,%d,%d;", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7) == 8)
+                for (int k = 0; k < 8; ++k) e_.pad_notes[k] = std::max(0, std::min(127, v[k]));
+            rest.erase(0, end + 1);
+        }
+        else
+        {   // an earlier beta: one note, pad 1's, with the others counted up from it
+            const int base = e_.pad_notes[e_.pad_sel];
+            for (int k = 0; k < 8; ++k) e_.pad_notes[k] = std::min(127, base + k);
+        }
+        if (rest.compare(0, 3, "rc=") == 0)
+        {   // the pads' record: the worker digs it again (a state without one leaves the pads alone)
+            const size_t colon = rest.find(':');
+            const size_t len = colon == std::string::npos || colon > 8 ? 0 : (size_t)std::max(0, std::atoi(rest.c_str() + 3));
+            if (!len || len > 8000 || colon + 1 + len >= rest.size() || rest[colon + 1 + len] != ';') return;
+            cd::Recipe r;
+            if (cd::Recipe::parse(rest.substr(colon + 1, len), r)) e_.recall = r;
+            rest.erase(0, colon + 1 + len + 1);
+        }
+        if (rest.compare(0, 2, "q=") != 0) return;
+        e_.query = rest.substr(2, QUERY_MAX);
     }
 
     // A project saved by the 1.x wrapper build: "g=..;s=..;d=..;r=..;c=..;gain=..;src=..;ch=..;ml=..;xl=..;mu=..;q=..".
@@ -897,7 +1314,8 @@ private:
     // real state again, so a tap the MPC turned "off" lights up again.
     void stickyChanged(int i, float plain)
     {
-        if (i >= P_SOURCE_DISCOGS && i < P_MUSIC_BTN) { if (plain > 0.5f) e_.source = i - P_SOURCE_DISCOGS; dirty_.store(true); return; }
+        if (i >= P_SOURCE_DISCOGS && i < P_MUSIC_BTN) { if (plain > 0.5f) set_source(&e_, i - P_SOURCE_DISCOGS); dirty_.store(true); return; }
+        if (i == P_SOURCE_CRATE || i == P_SOURCE_LIBRARY) { if (plain > 0.5f) set_source(&e_, i == P_SOURCE_CRATE ? SRC_CRATE : SRC_LIBRARY); dirty_.store(true); return; }
         if (i == P_SPEED_33 || i == P_SPEED_45)
         {   // a radio pair, like SOURCE: the lit one is the speed
             if (plain > 0.5f) { e_.speed45 = i == P_SPEED_45; rate_.store(rate_of(&e_)); }
@@ -905,11 +1323,13 @@ private:
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - pressAt_[i]).count() < TAP_GAP_MS) return;
+        const bool load = loading_.load();   // a loaded state says what the button is: it is not a tap
+        if (!load && std::chrono::duration_cast<std::chrono::milliseconds>(now - pressAt_[i]).count() < TAP_GAP_MS) return;
         pressAt_[i] = now;
-        if (i == P_MUSIC_BTN) e_.music = !e_.music;
+        if (i == P_MUSIC_BTN) e_.music = load ? plain > 0.5f : !e_.music;
         else   // P_TRANSPORT_SYNC
         {
+            if (load && e_.sync == (plain > 0.5f)) return;
             e_.sync = !e_.sync;
             sync_.store(e_.sync);
             e_.transport_playing.store(false);
@@ -947,6 +1367,24 @@ private:
             stepper_set(p, sp, (stepper_index(p, sp) + dir + n) % n);
         }
         else if (i == P_KEYS) p->kb = true;
+        else if (i == P_PRESET_PREV || i == P_PRESET_NEXT)
+        {
+            const int n = (int)p->presets.size(), k = preset_index(p);
+            if (n) preset_pick(p, i == P_PRESET_NEXT ? k % n + 1 : k > 1 ? k - 1 : n);
+            pendingAt_.store(0);
+        }
+        else if (i == P_PRESET_SAVE)
+        {
+            p->del_at = 0;
+            p->preset_req.v = settings_now(p);
+            p->preset_req.name = preset_title(p);
+        }
+        else if (i == P_PRESET_DEL && preset_index(p))
+        {
+            if (preset_index(p) > (int)p->own_presets) { p->notice = "FACTORY PRESETS STAY"; p->notice_at = now_ms() + 3000; }
+            else if (now_ms() - p->del_at < DEL_MS) { p->preset_del = p->preset_name; p->del_at = 0; }
+            else p->del_at = now_ms();
+        }
         else if (is_key(i))
         {
             // a repeat of the same key within KEY_REPEAT_MS is one tap delivered twice, not a second letter
@@ -962,13 +1400,23 @@ private:
         else if (i == P_PLAY_PAUSE && p->hold) { p->hold = false; core_set(p, "hold_start", "0"); }   // manual start while waiting for MPC's Play
         else if (i == P_PLAY_PAUSE)
         {
-            if (core_get(p, "stream_url").empty()) play_result(p, std::atoi(core_get(p, "cratedig_result_index").c_str()));
+            if (core_get(p, "stream_url").empty()) { if (!play_record(p, p->now)) play_result(p, 0); }
             else core_set(p, "play_pause_step", "trigger");
         }
         else if (i == P_STOP) core_set(p, "stop_step", "trigger");
         else if (i == P_REWIND_15) core_set(p, "rewind_15_step", "trigger");
         else if (i == P_FORWARD_15) core_set(p, "forward_15_step", "trigger");
+        else if (i >= P_WP_0 && i < P_WP_0 + WAVE_TAPS) wavePick(i - P_WP_0);
         else if (i == P_PITCH_RESET) { p->pitch = 0.0f; rate_.store(rate_of(p)); }
+        else if (i >= P_PAD_1 && i <= P_PAD_8) { p->pad_sel = i - P_PAD_1; LOG("pad %d tapped\n", p->pad_sel + 1); player_.hit(p->pad_sel); }
+        else if (i == P_DIG) digCurrent(true);
+        else if (i == P_NUDGE_BAR_BACK || i == P_NUDGE_BEAT_BACK || i == P_NUDGE_BEAT_FWD || i == P_NUDGE_BAR_FWD)
+            session_->nudge(p->pad_sel, i == P_NUDGE_BAR_BACK ? -4 : i == P_NUDGE_BEAT_BACK ? -1 : i == P_NUDGE_BEAT_FWD ? 1 : 4);
+        else if (i == P_REROLL) session_->reroll(p->pad_sel);
+        else if (i == P_SET_HERE && !p->dug_url.empty() && core_get(p, "stream_url") == p->dug_url)
+            session_->setStartAt(p->pad_sel, std::atof(core_get(p, "playback_seconds").c_str()));
+        else if (i == P_EXPORT && session_->ready()) session_->exportPads(p->exp_mask, p->bits24 ? 24 : 16, "");
+        else if (i == P_LEARN) { p->learning = !p->learning; learn_.store(p->learning); }
         dirty_.store(true);
     }
 
@@ -998,6 +1446,16 @@ private:
         return n > 1 && R > 0 ? std::round((float)idx * (float)R / (float)(n - 1)) : 0.0f;
     }
 
+    // A tap on the waveform: the needle goes to that slice of the record once it rests (the same path as dragging the arm). Under lock.
+    static const int WAVE_TAPS = 52;
+    void wavePick(int k)
+    {
+        if (core_get(&e_, "stream_url").empty()) return;
+        e_.arm = std::max(0, std::min(255, (k * 256 + 128) / WAVE_TAPS));
+        armDrag_ = true;
+        armAt_ = nowMs();
+    }
+
     // The tonearm moved: our own value coming back from the host, or the user dragging it (on the screen or a Q-Link). A drag holds the
     // arm where it was let go and seeks there once it rests (animate). Under lock.
     void armMoved(int v)
@@ -1010,6 +1468,14 @@ private:
         armAt_ = nowMs();
     }
 
+    // the star as asked for: at once, not when the file is written. Under lock.
+    bool starred()
+    {
+        const std::string url = star_target(&e_).r.url;
+        for (size_t i = e_.star_req.size(); i-- > 0;) if (e_.star_req[i].first.r.url == url) return e_.star_req[i].second;
+        return crate_find(&e_, url) >= 0;
+    }
+
     // The value the host should show for a parameter, from the plugin's own state. Under lock.
     float want(int i)
     {
@@ -1018,8 +1484,18 @@ private:
         case T_STEPPER: return hostOf(i, stepper_index(&e_, i));
         case T_OPTION: return e_.kb ? 1.0f : 0.0f;
         case T_FLOAT: return i == P_PITCH ? e_.pitch : e_.gain;
-        case T_TOGGLE: return i == P_SKIN ? (float)e_.skin : (e_.x2 ? 1.0f : 0.0f);
+        case T_TOGGLE:
+            if (i == P_SKIN) return (float)e_.skin;
+            if (i == P_AUTO_DIG) return e_.auto_dig ? 1.0f : 0.0f;
+            if (i == P_EXP_PAD) return (e_.exp_mask >> e_.pad_sel) & 1 ? 1.0f : 0.0f;
+            if (i == P_BITS24) return e_.bits24 ? 1.0f : 0.0f;
+            if (i == P_TEMPO_LOCK) return e_.tempo_lock ? 1.0f : 0.0f;
+            if (i == P_CHOKE) return e_.choke ? 1.0f : 0.0f;
+            if (i == P_STAR) return starred() ? 1.0f : 0.0f;
+            if (i >= P_EXP_1 && i <= P_EXP_8) return (e_.exp_mask >> (i - P_EXP_1)) & 1 ? 1.0f : 0.0f;
+            return e_.x2 ? 1.0f : 0.0f;
         case T_ANIM:
+            if (i >= P_WF_0 && i < P_WF_0 + cd::ENV_COLS) return (float)e_.wave[i - P_WF_0];
             if (i >= P_ART_0) return (float)e_.art[i - P_ART_0];
             return i == P_PLATTER ? std::floor(e_.platter) : i == P_ARM ? (float)e_.arm : (float)e_.tint;
         case T_SLOT: return current_result(&e_) == e_.page * SLOTS + (i - P_RESULT_1) ? 1.0f : 0.0f;
@@ -1056,6 +1532,30 @@ private:
     // One worker pass (every ~50 ms): release buttons, keep the host in step with the state, ask it to re-read changed text.
     // The deck skin's moving parts: the record turns while it plays (33 1/3 rpm = 200 degrees a second, times the rate), the tonearm
     // follows the track (frame 0 at the lead-in, 31 at the end). And the global skin switch, shared through a file. Worker thread.
+    // The SAMPLE tab's waveform: the record's loudness in ENV_COLS columns, each tagged with the zone it is in (0 outside the pads,
+    // 1 inside a pad, 2 inside the selected pad). Under lock.
+    void waveCells()
+    {
+        unsigned char w[cd::ENV_COLS];
+        std::memset(w, 0, sizeof w);
+        if (session_ && session_->ready())
+        {
+            const std::vector<float> env = session_->envelope();
+            const std::vector<cd::Pad> pads = session_->pads();
+            const double dur = session_->duration();
+            if ((int)env.size() == cd::ENV_COLS && dur > 0)
+                for (int c = 0; c < cd::ENV_COLS; ++c)
+                {
+                    const double t = (c + 0.5) * dur / cd::ENV_COLS;
+                    int zone = 0;
+                    for (size_t k = 0; k < pads.size(); ++k)
+                        if (t >= pads[k].start && t < pads[k].end) zone = std::max(zone, (int)k == e_.pad_sel ? 2 : 1);
+                    w[c] = (unsigned char)(zone * 16 + std::min(15, (int)std::lround(env[(size_t)c] * 15.0f)));
+                }
+        }
+        std::memcpy(e_.wave, w, sizeof w);
+    }
+
     void animate()
     {
         const long long now = nowMs();
@@ -1063,15 +1563,17 @@ private:
         lastAnim_ = now;
         {
             std::lock_guard<std::mutex> lk(e_.lock);
+            waveCells();
             if (e_.core)
             {
                 // the record turns on the 64-bit MPCs only: the redraw costs a Gen1 (armv7) more than it is worth
                 const bool spinning = SPIN_RECORD && !e_.hold && core_get(&e_, "stream_status") == "streaming";
                 if (spinning) e_.platter = std::fmod(e_.platter + 200.0f * rate_of(&e_) * std::min(dt, 0.25f), 360.0f);
-                const int c = current_result(&e_);
-                const int dur = c >= 0 ? clock_seconds(core_get_idx(&e_, "search_result_duration_%d", c)) : 0;
+                const bool deck = on_deck(&e_);
+                int dur = deck ? clock_seconds(e_.now.duration) : 0;
+                if (deck && dur <= 0 && session_->ready() && session_->recipe().url == e_.now.r.url) dur = (int)session_->duration();   // starred from a reopened project: no length with it
                 const int at = clock_seconds(core_get(&e_, "playback_time"));
-                const bool loaded = dur > 0 && !core_get(&e_, "stream_url").empty();
+                const bool loaded = dur > 0;
                 if (armDrag_ && loaded && now - armAt_ >= ARM_REST_MS)
                 {   // the arm was let go: drop the needle there, and keep it there until the track's clock catches up
                     armDrag_ = false;
@@ -1083,7 +1585,7 @@ private:
                 if (!loaded) { armDrag_ = false; seekUntil_ = 0; e_.arm = 0; }
                 else if (!armDrag_ && (now >= seekUntil_ || std::abs(at - seekTo_) <= 1)) { seekUntil_ = 0; e_.arm = std::min(255, at * 256 / dur); }
                 // a new record on the deck: its cover colours the label (on a thread of its own: seconds of network)
-                const std::string cover = c >= 0 ? cover_url(&e_, c) : std::string();
+                const std::string cover = deck ? cover_url(e_.now) : std::string();
                 if (cover != coverFor_ && !coverBusy_.load())
                 {
                     coverFor_ = cover;
@@ -1125,12 +1627,12 @@ private:
         }
     }
 
-    // ---- skin switch (global): "sampler" or "deck" in <plugin folder>/cratedigger-skin.txt --------------------------------------
+    // ---- skin switch (global): "sampler" or "deck" in <plugin folder>/cratedigger-skin.txt; the deck when nothing was picked ------
     int readSkin() const
     {
         std::ifstream f(skinFile_);
         std::string w;
-        return (f >> w && w == "deck") ? 1 : 0;
+        return (f >> w && w == "sampler") ? 0 : 1;
     }
 
     void writeSkin(int v) const   // worker thread (.tmp + rename)
@@ -1140,9 +1642,228 @@ private:
         std::rename(tmp.c_str(), skinFile_.c_str());
     }
 
+    // CHOP (or a new record with AUTO on): fetch, analyse and cut the playing record into pads. Under lock.
+    void digCurrent(bool manual)
+    {
+        const std::string url = core_get(&e_, "stream_url");
+        if (!session_) return;
+        if (manual && url.empty() && session_->state() == cd::SampleSession::FAILED)
+        {   // nothing on the deck and the last record did not come (a project opened offline): CHOP tries it again
+            const cd::Recipe r = session_->recipe();
+            if (!r.empty()) session_->restore(r);
+            return;
+        }
+        if (url.empty() || e_.now.r.empty()) return;
+        if (!manual && (url == e_.dug_url || (url == e_.no_auto && !e_.crate_play))) return;
+        e_.no_auto.clear();
+        e_.dug_url = url;
+        const int in = crate_find(&e_, e_.now.r.url);
+        if (!manual && in >= 0 && e_.crate[(size_t)in].r.cuts.size() == (size_t)cd::NPADS)
+        {   // a starred record brings its own pads (CHOP picks new ones)
+            LOG("dig %s (crate)\n", e_.now.r.url.c_str());
+            session_->restore(e_.crate[(size_t)in].r);
+            return;
+        }
+        const std::string title = full_title(e_.now);
+        const std::string note = title + (e_.now.year.empty() ? "" : " (" + e_.now.year + ")") + "\n" + e_.now.r.url;
+        LOG("dig %s (%s)\n", e_.now.r.url.c_str(), manual ? "CHOP" : "auto");
+        session_->dig(e_.now.r.url, title, note);
+    }
+
+    // With AUTO CHOP on, the record after this one is fetched and analysed while this one plays. Under lock.
+    void prepareNext()
+    {
+        if (!session_ || !e_.core) return;
+        if (!e_.auto_dig) { e_.next_url.clear(); session_->prepare(""); return; }
+        if (!on_deck(&e_) || !session_->ready() || session_->recipe().url != e_.now.r.url) return;   // this one first
+        const int i = current_result(&e_);
+        if (i < 0) return;                       // other rows on show now: what was asked for stands
+        const std::string next = i + 1 < result_count(&e_) ? result_at(&e_, i + 1).r.url : std::string();
+        if (next != e_.next_url) LOG("next: %s\n", next.c_str());
+        e_.next_url = next;
+        session_->prepare(next);
+    }
+    unsigned prepTick_ = 0;
+
+    // the SAMPLE tab's settings to the pad player, and a learned note back to the state. Worker thread.
+    void syncPads()
+    {
+        std::lock_guard<std::mutex> lk(e_.lock);
+        const int hp = hitPad_.exchange(-1);
+        if (hp >= 0) e_.pad_sel = hp;
+        const int l = learned_.exchange(-1);
+        if (l >= 0) { cd::set_pad_note(e_.pad_notes, e_.pad_sel, l); e_.learning = false; dirty_.store(true); LOG("pad %d is note %d\n", e_.pad_sel + 1, l); }
+        if (!learn_.load()) e_.learning = false;
+        for (int k = 0; k < cd::NPADS; ++k) player_.setMode(k, e_.pad_modes[k]);
+        player_.quantize.store(e_.quantize);
+        player_.lock.store(e_.tempo_lock);
+        player_.choke.store(e_.choke);
+        for (int k = 0; k < cd::NPADS; ++k) padNote_[k].store(e_.pad_notes[k]);
+        {   // a line in the log when the pads did something, to see what the host sent and what the player did
+            const unsigned h = player_.nHits.load(), on = player_.nOn.load(), off = player_.nOff.load(), ad = player_.nAdopt.load();
+            if (h != lh_ || on != lon_ || off != loff_ || ad != lad_)
+            {
+                lh_ = h; lon_ = on; loff_ = off; lad_ = ad;
+                LOG("pads: screen hits %u, midi on %u off %u, new cuts %u, sounding %02x, sel %d, modes %d%d%d%d%d%d%d%d\n", h, on, off, ad, player_.playingMask(),
+                    e_.pad_sel + 1, e_.pad_modes[0], e_.pad_modes[1], e_.pad_modes[2], e_.pad_modes[3], e_.pad_modes[4], e_.pad_modes[5], e_.pad_modes[6], e_.pad_modes[7]);
+            }
+        }
+        if (!e_.recall.empty() && session_ && e_.core)
+        {
+            LOG("recall %s (%d pads)\n", e_.recall.url.c_str(), (int)e_.recall.cuts.size());
+            e_.dug_url = e_.recall.url;
+            e_.no_auto = core_get(&e_, "stream_url");
+            follow_.opened(e_.recall);   // a project's pads are not an edit: the crate keeps its own
+            session_->restore(e_.recall);
+            e_.recall = cd::Recipe();
+        }
+        if (e_.auto_dig || e_.crate_play) digCurrent(false);
+        if (++prepTick_ % 10 == 0) prepareNext();
+        e_.crate_play = false;
+    }
+    unsigned lh_ = 0, lon_ = 0, loff_ = 0, lad_ = 0;
+
+    // MY CRATE and the presets: their files are read and written here, on a thread of its own (a drive can take longer than the worker,
+    // which feeds the audio, may wait). The rest of the plugin sees copies.
+    void libraryMain(std::string dir)
+    {
+        cd::Crate crate;
+        cd::PresetBook book;
+        crate.setPath(dir + "/crate.txt");
+        book.setPath(dir + "/presets.txt");
+        cd::Library lib;
+        lib.setPath(dir + "/library.idx");
+        uint32_t seed = (uint32_t)std::chrono::system_clock::now().time_since_epoch().count();
+        std::vector<std::string> scanned;      // the drives of the last scan
+        bool ever = false, loaded = false;
+        for (unsigned tick = 0; !quit_.load(); ++tick)
+        {
+            libraryPass(lib, dir, seed, scanned, ever, loaded, tick);
+            std::vector<std::pair<cd::Record, bool>> stars;
+            cd::Preset save;
+            std::string del, why, saved, cutsUrl;
+            std::vector<cd::Recipe::Cut> cuts;
+            {
+                std::lock_guard<std::mutex> lk(e_.lock);
+                stars = e_.star_req;
+                std::swap(save, e_.preset_req);
+                std::swap(del, e_.preset_del);
+                if (tick % 5 == 0 && session_->ready())
+                {   // the pads of a starred record moved: the crate follows
+                    const cd::Recipe r = session_->recipe();
+                    const int i = r.cuts.size() == (size_t)cd::NPADS ? crate_find(&e_, r.url) : -1;
+                    if (i >= 0 && follow_.moved(r, e_.crate[(size_t)i].r)) { cutsUrl = r.url; cuts = r.cuts; }
+                }
+            }
+            bool c = false, b = false;
+            for (const auto &q : stars)
+            {
+                const bool ok = q.second ? crate.add(q.first) || crate.find(q.first.r.url) >= 0 : crate.remove(q.first.r.url) || crate.find(q.first.r.url) < 0;
+                if (!ok) why = crate.records().size() >= (size_t)cd::Crate::MAX ? "THE CRATE IS FULL" : "CANNOT WRITE THE CRATE";
+                LOG("crate %s %s%s\n", q.second ? "+" : "-", q.first.r.url.c_str(), ok ? "" : " failed");
+                c = true;
+            }
+            if (!cutsUrl.empty()) { const bool ok = crate.setCuts(cutsUrl, cuts); LOG("crate pads %s%s\n", cutsUrl.c_str(), ok ? "" : " failed"); c = true; }
+            if (!save.v.empty())
+            {
+                book.refresh();
+                int i = book.same(save.v);
+                if (i < 0) i = book.add(save, cd::factory_presets());
+                if (i >= 0) saved = book.presets()[(size_t)i].name;
+                else why = book.presets().size() >= (size_t)cd::PresetBook::MAX ? "NO ROOM FOR MORE PRESETS" : "CANNOT WRITE THE PRESETS";
+                b = true;
+            }
+            if (!del.empty()) { if (!book.remove(del)) why = "CANNOT WRITE THE PRESETS"; b = true; }
+            if (tick % 10 == 0) { c = crate.refresh() || c; b = book.refresh() || b; }
+            if (c || b || !why.empty())
+            {
+                std::lock_guard<std::mutex> lk(e_.lock);
+                if (c)
+                {
+                    e_.crate = crate.records();
+                    e_.star_req.erase(e_.star_req.begin(), e_.star_req.begin() + (long)stars.size());
+                    crate_list(&e_);
+                }
+                if (b)
+                {
+                    e_.presets = book.presets();
+                    e_.own_presets = e_.presets.size();
+                    const auto &f = cd::factory_presets();
+                    e_.presets.insert(e_.presets.end(), f.begin(), f.end());
+                }
+                if (!saved.empty()) e_.preset_name = saved;
+                if (!why.empty()) { e_.notice = why; e_.notice_at = now_ms() + 4000; }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    // LIBRARY: answers a search, and scans when the source is first picked and when a drive comes or goes (library thread)
+    void libraryPass(cd::Library &lib, const std::string &dir, uint32_t &seed, std::vector<std::string> &scanned, bool &ever, bool &loaded, unsigned tick)
+    {
+        bool on, ask, looking;
+        cd::LibraryQuery q;
+        {
+            std::lock_guard<std::mutex> lk(e_.lock);
+            on = e_.lib_on; ask = e_.lib_ask; q = e_.lib_query; looking = e_.source == SRC_LIBRARY;
+            e_.lib_ask = false;
+        }
+        if (!on) return;
+        const bool ended = scanEnded_.exchange(false);
+        if (!loaded || ended) { lib.refresh(); loaded = true; }
+        if (ended) ask = ask || [&] { std::lock_guard<std::mutex> lk(e_.lock); return e_.view == VIEW_LIBRARY && e_.list.empty(); }();
+        if (!scanning_.load() && (!ever || (looking && tick % 20 == 0)))
+        {
+            const std::vector<std::string> roots = cd::music_roots(dir);
+            std::string engine, txt;               // library.txt, next to channels.txt: which folders (cd_library.py reads it)
+            { std::lock_guard<std::mutex> lk(e_.lock); engine = engineDir_; txt = e_.channels_path.substr(0, e_.channels_path.rfind('/') + 1) + "library.txt"; }
+            std::vector<std::string> what = roots;  // a change of drives, or of the list, is a new scan
+            struct stat sb;
+            what.push_back(stat(txt.c_str(), &sb) == 0 ? std::to_string((long long)sb.st_mtime) + " " + std::to_string((long long)sb.st_size) : "");
+            if (!ever || what != scanned)
+            {
+                if (!engine.empty())
+                {
+                    ever = true;
+                    scanned = what;
+                    if (scan_.joinable()) scan_.join();
+                    scanning_.store(true);
+                    { std::lock_guard<std::mutex> lk(e_.lock); e_.lib_scan = 0; }
+                    std::vector<std::string> args{engine + "/bin/python3/bin/python3.11", "-I", mpc::contentPath("engine") + "/bin/cd_library.py", "--list", txt, dir + "/library.idx"};
+                    args.insert(args.end(), roots.begin(), roots.end());
+                    scan_ = std::thread([this, args] {
+                        const int rc = cd::run_lines(args, [this](const std::vector<std::string> &f) {
+                            if (f[0] == "PROGRESS" && f.size() > 1) { std::lock_guard<std::mutex> lk(e_.lock); e_.lib_scan = std::atoi(f[1].c_str()); }
+                            else { std::string t; for (const auto &x : f) t += x + " "; LOG("library: %s\n", t.c_str()); }
+                        }, quit_);
+                        if (rc != 0) LOG("library: the scan ended with %d\n", rc);
+                        { std::lock_guard<std::mutex> lk(e_.lock); e_.lib_scan = -1; }
+                        scanEnded_.store(true);
+                        scanning_.store(false);
+                    });
+                }
+            }
+        }
+        size_t total = 0;
+        std::vector<cd::Record> found;
+        if (ask) found = lib.search(q, ++seed, total);
+        std::lock_guard<std::mutex> lk(e_.lock);
+        e_.lib_size = lib.size();
+        if (ask && e_.view == VIEW_LIBRARY && !e_.lib_ask)
+        {
+            e_.list = found;
+            e_.lib_total = total;
+            e_.lib_wait = false;
+            e_.page = 0;
+        }
+    }
+    std::thread library_, scan_;
+    std::atomic<bool> scanning_{false}, scanEnded_{false};
+    cd::CrateFollow follow_;
+
     void uiPass(bool force)
     {
         animate();
+        syncPads();
         const long long pg = pendingAt_.load();
         if (pg && (force || nowMs() - pg >= 40))
         {
@@ -1187,6 +1908,8 @@ private:
             if (PARAMS[i].type == T_READOUT) { counter_[i] = (counter_[i] + 1) & 255; v = (float)counter_[i]; }
             else { std::lock_guard<std::mutex> lk(e_.lock); v = want(i); }
             if (i == P_ARM) { std::lock_guard<std::mutex> lk(e_.lock); armSent_[armSentN_++ % 4] = (int)v; }
+            // a result row that went dark (or lit) on our side: the next tap is a change from this value, not from the last tap's
+            if (PARAMS[i].type == T_SLOT) { std::lock_guard<std::mutex> lk(e_.lock); last_[i] = v; }
             store(i, v);
             notifyHostParameterChanged(i);
         }
@@ -1201,6 +1924,12 @@ private:
             std::string err;
             bool legacy = false;
             const std::string dir = locate_engine(err, legacy);
+#ifdef CD_TEST
+            const std::string docs = "build/test/docs";
+#else
+            const std::string docs = cd::documents_folder(mpc::pluginFolder());
+#endif
+            library_ = std::thread(&CrateDigger::libraryMain, this, docs + "/CrateDigger");
             std::lock_guard<std::mutex> lk(e_.lock);
             if (dir.empty()) e_.engine_error = err;
             else
@@ -1211,6 +1940,10 @@ private:
                 e_.core = e_.api->create_instance(dir.c_str(), nullptr);
                 if (!e_.core) e_.engine_error = "ENGINE FAILED TO START";
                 else { core_set(&e_, "search_provider", "cratedig"); core_set(&e_, "gain", "1.000"); }
+                // the SAMPLE tab: records cached and pads exported in the MPC's documents folder (else the plugin folder)
+                session_->setIO(cd::spawn_io(dir, docs + "/CrateDigger/.cache", 12, mpc::contentPath("engine") + "/bin/cd_fetch.py"));
+                session_->setExportRoot(docs);
+                LOG("sample: documents %s\n", docs.c_str());
             }
             LOG("engine '%s' core=%p %s\n", dir.c_str(), e_.core, e_.engine_error.c_str());
         }
@@ -1235,6 +1968,25 @@ private:
     }
 
 public:
+    // ---- the MPC's PRESET menu (UI thread) ---------------------------------------------------------------------------------------------
+    int menuCurrent() { std::lock_guard<std::mutex> lk(e_.lock); return preset_index(&e_); }
+    std::string menuName(int i)
+    {
+        std::lock_guard<std::mutex> lk(e_.lock);
+        if (i == 0) { LOG("the PRESET menu was listed\n"); return "Default"; }
+        return i <= (int)e_.presets.size() ? e_.presets[(size_t)i - 1].name : std::string("-");
+    }
+    void menuPick(int i)
+    {
+        std::lock_guard<std::mutex> lk(e_.lock);
+        // opening a project, the host may also name the preset it was saved with: the project's own settings have the last word
+        if (loading_.load() || now_ms() - loadedAt_.load() < 3000) { LOG("PRESET menu: %d while a project opens, left alone\n", i); return; }
+        if (i < 1 || i > (int)e_.presets.size()) return;      // Default, or an empty slot
+        pendingAt_.store(0);
+        preset_pick(&e_, i);
+        dirty_.store(true);
+    }
+    std::atomic<long long> loadedAt_{-100000};
 #ifdef CD_TEST
     Engine &engine() { return e_; }
     void passNow() { uiPass(true); }
@@ -1243,6 +1995,13 @@ public:
 #endif
 private:
     Engine e_;
+    cd::PadBank bank_;                                  // before the session and the player, which use it
+    cd::PadPlayer player_{bank_};
+    std::unique_ptr<cd::SampleSession> session_;
+    std::atomic<bool> learn_{false};                    // LEARN armed: process() takes the next note as the selected pad's
+    std::atomic<int> learned_{-1}, hitPad_{-1};
+    std::atomic<int> padNote_[cd::NPADS] = {{36}, {37}, {38}, {39}, {40}, {41}, {42}, {43}};
+    std::atomic<float> gainNow_{1.0f};
     std::thread worker_;
     std::atomic<bool> quit_{false}, resync_{false}, dirty_{false}, sync_{false};
     std::atomic<long long> pendingAt_{0};
@@ -1285,10 +2044,20 @@ VstIntPtr cdDispatcher(AEffect *e, VstInt32 opcode, VstInt32 index, VstIntPtr va
             p->loading_.store(true);
             const VstIntPtr r = g_origDispatcher(e, opcode, index, value, ptr, opt);
             p->loading_.store(false);
+            p->loadedAt_.store(now_ms());
             p->requestResync();
             return r;
         }
         return p->loadLegacy(static_cast<const char *>(ptr), (size_t)value) ? 1 : 0;
+    }
+    if (e->object)
+    {
+        CrateDigger *p = static_cast<CrateDigger *>(e->object);
+        auto name = [&](int i) { const std::string s = p->menuName(i); std::strncpy(static_cast<char *>(ptr), s.c_str(), kVstMaxProgNameLen); static_cast<char *>(ptr)[kVstMaxProgNameLen] = 0; };
+        if (opcode == effSetProgram) { p->menuPick((int)value); return 0; }
+        if (opcode == effGetProgram) return p->menuCurrent();
+        if (opcode == effGetProgramName && ptr) { const int i = p->menuCurrent(); if (i) name(i); else std::strcpy(static_cast<char *>(ptr), "Default"); return 0; }
+        if (opcode == effGetProgramNameIndexed) { if (!ptr || index < 0 || index > MENU_SLOTS) return 0; name(index); return 1; }
     }
     if (opcode == effGetParamDisplay && e->object && ptr && index >= 0 && index < NPARAMS && PARAMS[index].type != T_TRIGGER)
     {

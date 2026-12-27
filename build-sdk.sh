@@ -12,7 +12,7 @@
 # MPC_SDK: the mpc-plugin-builder-sdk checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
-SDK="${MPC_SDK:-$HOME/mpc-310-private/mpc-plugin-builder-sdk}"
+SDK="${MPC_SDK:-$HOME/mpc-plugin-builder-sdk}"
 [ -f "$SDK/framework/mpc_plugin.h" ] || { echo "need the SDK (MPC_SDK)" >&2; exit 1; }
 NAME="Crate Digger"; UID_="'C','r','D','g'"; UIDS=CrDg; SLUG=cratedigger
 if [ "${1:-}" = beta ]; then NAME="Crate Digger 2 Beta"; UID_="'C','r','D','B'"; UIDS=CrDB; SLUG=cratedigger2beta; fi
@@ -44,7 +44,7 @@ build() {   # <cpu> <docker platform> <image> <base image> <zip suffix>
     -v "$PWD":/b -v "$SDK":/sdk:ro -w /b "$3" scripts/compile.sh
   engine "$cpu" "$5"
   cp -a "build/engine-$cpu" "$folder/Content/engine"
-  cp src/bin/yt_dlp_daemon.py "$folder/Content/engine/bin/"   # the daemon is source, not part of the cached bundle
+  cp src/bin/yt_dlp_daemon.py src/bin/cd_fetch.py src/bin/cd_library.py "$folder/Content/engine/bin/"   # the daemon and the SAMPLE fetcher are source, not part of the cached bundle
   python3 - "$NAME" "$UIDS" "$folder" "$so" "$cpu" <<'PY'
 import json, sys
 name, uid, folder, so, cpu = sys.argv[1:]
