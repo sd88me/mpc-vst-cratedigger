@@ -69,6 +69,9 @@ static const char *role_word(const Pad &p)
     case ROLE_MELODIC: return "Melodic";
     case ROLE_FULLMIX: return "FullMix";
     case ROLE_BREAK: return "Break";
+    case ROLE_BREAKDOWN: return "Breakdown";
+    case ROLE_BASSLINE: return "Bassline";
+    case ROLE_VOCAL: return "Vocal";
     case ROLE_WILD: return p.mod == MOD_REVERSE ? "WildRev" : p.mod == MOD_SLOW ? "WildSlow" : "Wild";
     default: return "Loop";
     }
@@ -240,7 +243,7 @@ bool Recipe::parse(const std::string &s, Recipe &r)
         c.start = (double)std::max(0LL, std::min(ms, 86400000LL)) / 1000.0;
         c.beats = std::max(2, std::min(64, c.beats));
         if (c.mod < MOD_NONE || c.mod > MOD_SLOW) c.mod = MOD_NONE;
-        if (c.role < ROLE_LOOP || c.role > ROLE_WILD) c.role = ROLE_LOOP;
+        if (c.role < ROLE_LOOP || c.role >= NROLES) c.role = ROLE_LOOP;
         q.cuts.push_back(c);
     }
     if (q.cuts.size() != (size_t)NPADS) q.cuts.clear();

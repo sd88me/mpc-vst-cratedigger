@@ -1,5 +1,7 @@
 // See analysis.h.
 #include "analysis.h"
+#include "fft.h"
+#include "listen.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,67 +12,6 @@ namespace cd {
 namespace {
 
 const double PI = 3.14159265358979323846;
-typedef std::complex<float> cpx;
-
-// ---- radix-2 FFT ---------------------------------------------------------------------------------------------------------------
-struct Fft
-{
-    int n;
-    std::vector<cpx> tw;
-    std::vector<int> rev;
-    std::vector<float> win;   // Hann
-    explicit Fft(int n_) : n(n_), tw((size_t)n_ / 2), rev((size_t)n_), win((size_t)n_)
-    {
-        for (int i = 0; i < n / 2; ++i) tw[(size_t)i] = std::polar(1.0f, (float)(-2.0 * PI * i / n));
-        int bits = 0;
-        while ((1 << bits) < n) ++bits;
-        for (int i = 0; i < n; ++i)
-        {
-            int r = 0;
-            for (int b = 0; b < bits; ++b) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
-            rev[(size_t)i] = r;
-        }
-        for (int i = 0; i < n; ++i) win[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2.0 * PI * i / n));
-    }
-    void run(std::vector<cpx> &x) const
-    {
-        for (int i = 0; i < n; ++i) if (i < rev[(size_t)i]) std::swap(x[(size_t)i], x[(size_t)rev[(size_t)i]]);
-        for (int len = 2; len <= n; len <<= 1)
-        {
-            const int step = n / len, half = len / 2;
-            for (int i = 0; i < n; i += len)
-                for (int j = 0; j < half; ++j)
-                {
-                    // written out: std::complex's operator* checks for NaN and infinity through a library call
-                    const cpx u = x[(size_t)(i + j)], y = x[(size_t)(i + j + half)], w = tw[(size_t)(j * step)];
-                    const cpx v(y.real() * w.real() - y.imag() * w.imag(), y.real() * w.imag() + y.imag() * w.real());
-                    x[(size_t)(i + j)] = u + v;
-                    x[(size_t)(i + j + half)] = u - v;
-                }
-        }
-    }
-    // magnitudes (n/2+1) of the windowed frame starting at sample `at` (zero outside the buffer)
-    void mag(const float *s, size_t len, long at, std::vector<cpx> &buf, std::vector<float> &out) const
-    {
-        for (int i = 0; i < n; ++i)
-        {
-            const long k = at + i;
-            buf[(size_t)i] = cpx(k >= 0 && (size_t)k < len ? s[k] * win[(size_t)i] : 0.0f, 0.0f);
-        }
-        run(buf);
-        for (int i = 0; i <= n / 2; ++i)
-        {
-            const float re = buf[(size_t)i].real(), im = buf[(size_t)i].imag();
-            out[(size_t)i] = std::sqrt(re * re + im * im);
-        }
-    }
-};
-
-float median_of(float *v, int n)
-{
-    std::nth_element(v, v + n / 2, v + n);
-    return v[n / 2];
-}
 
 double percentile(std::vector<double> v, double p)
 {
@@ -145,25 +86,65 @@ struct Cand
 {
     int bar, bars;
     float base;                    // loop quality
-    float fullness, melodic, brk;  // role fitness, 0..1
+    float margin[NROLES];          // how well it fits each role, dB; above 0 it does
     float vec[FEAT];
 };
+
+// ---- the roles, from the level of each part ---------------------------------------------------------------------------------------
+double todb(double e) { return 10.0 * std::log10(e + 1e-10); }
+const double HEARD = -22.0;        // a part this far under the record's loud bars is not there
+
+struct Usual { bool drums = false, bass = false; };   // heard in most of the record: something can break down
+Usual usual_parts(const Analysis &a)
+{
+    int n = 0, d = 0, b = 0;
+    for (const Bar &x : a.bars) if (x.valid) for (int h = 0; h < 2; ++h) { ++n; d += x.part[h][PART_DRUMS] > HEARD; b += x.part[h][PART_BASS] > HEARD; }
+    Usual u;
+    u.drums = n && d >= 0.6 * n;
+    u.bass = n && b >= 0.6 * n;
+    return u;
+}
+
+// the smallest distance (dB) to any of the role's conditions: above 0 all of them hold
+float margin_of(const Analysis &a, const Usual &usual, int role, int bar, int bars)
+{
+    const int n = 2 * bars;
+    std::vector<double> lv[NPARTS];
+    double e[NPARTS] = {0, 0, 0, 0};
+    for (int p = 0; p < NPARTS; ++p)
+    {
+        for (int i = 0; i < n; ++i) { const double v = a.bars[(size_t)(bar + i / 2)].part[i % 2][p]; lv[p].push_back(v); e[p] += std::pow(10.0, v / 10.0) / n; }
+        std::sort(lv[p].begin(), lv[p].end());
+    }
+    const double D = todb(e[0]), B = todb(e[1]), O = todb(e[2]), V = todb(e[3]), all = todb(e[0] + e[1] + e[2] + e[3]);
+    auto least = [&](int p, double share) { return lv[p][(size_t)((1.0 - share) * n)]; };             // the level it has in at least this share
+    auto min_of = [](std::initializer_list<double> v) { return (float)std::min(v); };
+    switch (role)
+    {
+    case ROLE_BREAK: return min_of({D - todb(e[1] + e[2] + e[3]) - 8.0, all + 16.0, lv[0].front() - HEARD});
+    case ROLE_BASSLINE: return min_of({B - todb(e[2] + e[3]) - 2.0, all + 16.0, least(1, 0.75) - HEARD, -20.0 - least(3, 0.25)});
+    case ROLE_MELODIC: return min_of({O - D - 3.0, O - V - 6.0, all + 20.0, least(2, 0.75) - HEARD});
+    case ROLE_VOCAL: return min_of({V - todb(e[0] + e[1] + e[2]) + 5.0, least(3, 0.6) + 14.0});
+    case ROLE_FULLMIX: return min_of({9.0 - (std::max({D, B, O}) - std::min({D, B, O})), all + 16.0, std::min({lv[0].front(), lv[1].front(), lv[2].front()}) - HEARD});
+    case ROLE_BREAKDOWN:
+    {   // the drums or the bass, there in most of the record, are out for the whole stretch; not a drum break, and something carries on
+        const double out = std::max(usual.drums ? HEARD - least(0, 0.12) : -99.0, usual.bass ? HEARD - least(1, 0.12) : -99.0);
+        return min_of({out, all + 20.0, 8.0 - (D - todb(e[1] + e[2] + e[3]))});
+    }
+    default: return 0.0f;
+    }
+}
 
 std::vector<Cand> candidates(const Analysis &a, int L, const std::vector<std::vector<float>> &bv)
 {
     std::vector<Cand> out;
     const int nb = (int)a.bars.size();
     if (L < 1 || nb < L) return out;
-    std::vector<double> dbs, percs, tonals, basses;
-    for (const Bar &b : a.bars) if (b.valid) { dbs.push_back(b.db); percs.push_back(b.perc); tonals.push_back(b.tonal); basses.push_back(b.bass); }
+    std::vector<double> dbs;
+    for (const Bar &b : a.bars) if (b.valid) dbs.push_back(b.db);
     if (dbs.empty()) return out;
     const double p90 = percentile(dbs, 0.9);
-    auto rank = [](const std::vector<double> &v, double x) {   // percentile of x in v, 0..1
-        if (v.size() < 2) return 0.5f;
-        size_t below = 0;
-        for (double y : v) if (y < x) ++below;
-        return (float)below / (float)(v.size() - 1);
-    };
+    const Usual usual = usual_parts(a);
     // bar to bar change (chord changes count) and section change: the four bars before against the four after, so a verse whose
     // chords change every bar is one section and the change into the breakdown stands out
     std::vector<float> nov((size_t)nb, 0.0f), sec((size_t)nb, 0.0f);
@@ -190,7 +171,7 @@ std::vector<Cand> candidates(const Analysis &a, int L, const std::vector<std::ve
     for (int s = 0; s + L <= nb; ++s)
     {
         bool ok = true;
-        double db = 0, perc = 0, tonal = 0, bass = 0, inner = 0;
+        double db = 0, inner = 0;
         Cand c;
         c.bar = s; c.bars = L;
         for (int i = 0; i < FEAT; ++i) c.vec[i] = 0;
@@ -198,12 +179,12 @@ std::vector<Cand> candidates(const Analysis &a, int L, const std::vector<std::ve
         {
             const Bar &b = a.bars[(size_t)i];
             if (!b.valid) { ok = false; break; }
-            db += b.db; perc += b.perc; tonal += b.tonal; bass += b.bass;
+            db += b.db;
             for (int k = 0; k < FEAT; ++k) c.vec[k] += bv[(size_t)i][(size_t)k] / (float)L;
             if (i > s) inner += vdist(bv[(size_t)i].data(), bv[(size_t)i - 1].data());
         }
         if (!ok) continue;
-        db /= L; perc /= L; tonal /= L; bass /= L;
+        db /= L;
         const float energy = (float)std::max(0.0, std::min(1.0, (db - (p90 - 15.0)) / 12.0));
         const float homog = L > 1 ? 1.0f - std::min(1.0f, (float)(inner / (L - 1)) / novmax) : 0.7f;
         // repeats: the bar after the stretch is like its first bar, so looping it sounds like the record going on
@@ -221,16 +202,7 @@ std::vector<Cand> candidates(const Analysis &a, int L, const std::vector<std::ve
         float edge = 0;
         if (s == 0 || s + L == nb) edge = 0.25f;   // fade ins and outs
         c.base = 1.0f * energy + 0.8f * cont + 0.3f * homog + phrase - cross - edge;
-        const float rp = rank(percs, perc), rt = rank(tonals, tonal), rb = rank(basses, bass);
-        c.fullness = std::min(rp, std::min(rt, rb)) * energy;
-        c.melodic = (1.0f - rp) * (0.4f + 0.6f * rt) * (0.3f + 0.7f * energy) * (float)std::min(1.0, tonal * 3.0);
-        // a break is drums standing out of the music around them: bare of bass and chords, and more percussive than the bars either side
-        double around = 0;
-        int na = 0;
-        for (int i = std::max(0, s - 4); i < std::min(nb, s + L + 4); ++i)
-            if ((i < s || i >= s + L) && a.bars[(size_t)i].valid) { around += a.bars[(size_t)i].perc; ++na; }
-        const float contrast = na ? (float)std::max(0.0, std::min(1.0, (perc - around / na) / 0.25)) : 0.0f;
-        c.brk = rp * (1.0f - 0.7f * rt) * (1.0f - 0.4f * rb) * (0.3f + 0.7f * energy) * (float)std::min(1.0, perc * 1.6) * (0.7f + 0.6f * contrast);
+        for (int r = 0; r < NROLES; ++r) c.margin[r] = margin_of(a, usual, r, s, L);
         out.push_back(c);
     }
     return out;
@@ -270,7 +242,7 @@ Analysis analyze(const float *s, size_t n, double sr)
     }
     if (!s || n < (size_t)(sr * 2)) return a;
 
-    // 1. fine STFT: onset strength (spectral flux), its low band, and every other frame a harmonic/percussive split
+    // 1. fine STFT: onset strength (spectral flux), its low band, and the energy in six bands
     const int N = 1024, H = 128;
     const double fps = sr / H;
     const int nbin = N / 2 + 1;
@@ -278,42 +250,19 @@ Analysis analyze(const float *s, size_t n, double sr)
     const double edges[7] = {0, 150, 400, 1000, 2000, 3500, sr / 2};
     int bandbin[7];
     for (int i = 0; i < 7; ++i) bandbin[i] = std::min(nbin, (int)(edges[i] * N / sr));
-    const int hpbin = std::min(nbin, (int)(3500.0 * N / sr));
     const long nfr = (long)(n / H) + 1;
     std::vector<float> onset((size_t)nfr, 0.0f), lowflux((size_t)nfr, 0.0f);
-    // the split is only summed per bar: every 4th frame (46 ms at 11 kHz), medians over 9 frames (0.4 s) and 9 bins (100 Hz), up to 3.5 kHz
-    const int MT = 9, MF = 9, DEC = 4;
+    const int DEC = 4;           // the bands are only summed per bar: every 4th frame (46 ms at 11 kHz)
     const long nfr2 = (nfr + DEC - 1) / DEC;
-    std::vector<float> fperc((size_t)nfr2, 0.0f), fharm((size_t)nfr2, 0.0f);
     std::vector<float> fband((size_t)nfr2 * 6, 0.0f);
     {
         Fft f(N);
         std::vector<cpx> buf((size_t)N);
-        std::vector<float> m((size_t)nbin), prev((size_t)nbin, 0.0f), lg((size_t)nbin);
-        std::vector<std::vector<float>> ring((size_t)MT, std::vector<float>((size_t)nbin, 0.0f));   // power spectra, hop DEC*H
-        std::vector<float> tmp((size_t)std::max(MT, MF));
-        long pushed = 0;
-        auto split = [&](long c) {   // the frame (hop DEC*H) in the middle of the ring
-            const std::vector<float> &S = ring[(size_t)(c % MT)];
-            float pe = 0, he = 0;
-            for (int k = 0; k < hpbin; ++k)
-            {
-                for (int t = 0; t < MT; ++t) tmp[(size_t)t] = ring[(size_t)t][(size_t)k];
-                const float h = median_of(tmp.data(), MT);
-                int cnt = 0;
-                for (int j = k - MF / 2; j <= k + MF / 2; ++j) tmp[(size_t)cnt++] = j >= 0 && j < hpbin ? S[(size_t)j] : 0.0f;
-                const float p = median_of(tmp.data(), cnt);
-                const float den = h * h + p * p;
-                if (den <= 0) continue;
-                pe += S[(size_t)k] * p * p / den;
-                he += S[(size_t)k] * h * h / den;
-            }
-            fperc[(size_t)c] = pe;
-            fharm[(size_t)c] = he;
-        };
+        std::vector<float> m((size_t)nbin), m2((size_t)nbin), prev((size_t)nbin, 0.0f), lg((size_t)nbin);
         for (long t = 0; t < nfr; ++t)
         {
-            f.mag(s, n, t * H - N / 2, buf, m);
+            if (t % 2 == 0) f.mag2(s, n, t * H - N / 2, (t + 1) * H - N / 2, buf, m.data(), m2.data());
+            else m.swap(m2);
             float flux = 0, lf = 0;
             for (int k = 0; k < nbin; ++k)
             {
@@ -327,23 +276,13 @@ Analysis analyze(const float *s, size_t n, double sr)
             if (t % DEC == 0)
             {
                 const long t2 = t / DEC;
-                std::vector<float> &S = ring[(size_t)(t2 % MT)];
-                for (int k = 0; k < nbin; ++k) S[(size_t)k] = m[(size_t)k] * m[(size_t)k];
                 for (int b = 0; b < 6; ++b)
                 {
                     float e = 0;
-                    for (int k = bandbin[b]; k < bandbin[b + 1]; ++k) e += S[(size_t)k];
+                    for (int k = bandbin[b]; k < bandbin[b + 1]; ++k) e += m[(size_t)k] * m[(size_t)k];
                     fband[(size_t)t2 * 6 + (size_t)b] = e;
                 }
-                pushed = t2 + 1;
-                if (t2 >= MT / 2) split(t2 - MT / 2);
             }
-        }
-        // the last half ring: pad with silence
-        for (long t2 = pushed; t2 < pushed + MT / 2; ++t2)
-        {
-            std::fill(ring[(size_t)(t2 % MT)].begin(), ring[(size_t)(t2 % MT)].end(), 0.0f);
-            if (t2 - MT / 2 >= 0 && t2 - MT / 2 < nfr2) split(t2 - MT / 2);
         }
     }
 
@@ -366,8 +305,8 @@ Analysis analyze(const float *s, size_t n, double sr)
         }
     }
     const int lmin = (int)std::floor(fps * 60.0 / 200.0), lmax = (int)std::ceil(fps * 60.0 / 55.0);
-    std::vector<double> ac((size_t)lmax + 2, 0.0);
-    for (int L = lmin - 1; L <= lmax + 1 && L < nfr; ++L)
+    std::vector<double> ac((size_t)lmax * 4 + 8, 0.0);
+    for (int L = lmin - 1; L <= lmax * 4 + 4 && L < nfr; ++L)
     {
         double sum = 0;
         for (long t = L; t < nfr; ++t) sum += (double)o[(size_t)t] * o[(size_t)(t - L)];
@@ -379,7 +318,10 @@ Analysis analyze(const float *s, size_t n, double sr)
     {
         const double bpm = 60.0 * fps / L;
         const double z = std::log2(bpm / 110.0) / 0.75;
-        const double v = ac[(size_t)L] * std::exp(-0.5 * z * z);
+        // the pulse has to hold two and four beats on too (a little either side: the period is not a whole number of frames), or a
+        // dotted accent (three sixteenths) passes for the beat
+        auto on = [&](int k) { double m = 0; for (int d = -(k / 2); d <= k / 2; ++d) m = std::max(m, ac[(size_t)(k * L + d)]); return m; };
+        const double v = (ac[(size_t)L] + 0.5 * on(2) + on(4)) * std::exp(-0.5 * z * z);
         acmean += ac[(size_t)L];
         if (v > bestv) { bestv = v; bestL = L; }
     }
@@ -458,14 +400,15 @@ Analysis analyze(const float *s, size_t n, double sr)
         Fft f(NB);
         std::vector<cpx> buf((size_t)NB);
         const int nb2 = NB / 2 + 1;
-        std::vector<float> m((size_t)nb2);
+        std::vector<float> m((size_t)nb2), m2((size_t)nb2);
         const int k0 = std::max(1, (int)(80.0 * NB / sr)), k1 = std::min(nb2 - 2, (int)(2000.0 * NB / sr));
         double cs = 0, sn = 0;
         std::vector<std::vector<float>> keep;   // magnitude spectra between k0 and k1, kept for the second pass
         keep.reserve((size_t)nfb);
         for (long t = 0; t < nfb; ++t)
         {
-            f.mag(s, n, t * HB - NB / 2, buf, m);
+            if (t % 2 == 0) f.mag2(s, n, t * HB - NB / 2, (t + 1) * HB - NB / 2, buf, m.data(), m2.data());
+            else m.swap(m2);
             keep.emplace_back(m.begin() + k0, m.begin() + k1 + 1);
             float mx = 0;
             for (int k = k0; k <= k1; ++k) mx = std::max(mx, m[(size_t)k]);
@@ -548,17 +491,11 @@ Analysis analyze(const float *s, size_t n, double sr)
         for (size_t k = s0; k < s1; ++k) e += (double)s[k] * s[k];
         b.db = s1 > s0 && e > 0 ? (float)(10.0 * std::log10(e / (double)(s1 - s0))) : -120.0f;
         const long f0 = (long)(b.start * fps / DEC), f1 = std::min(nfr2, (long)(b.end * fps / DEC));
-        double pe = 0, he = 0, band[6] = {0, 0, 0, 0, 0, 0}, on = 0;
-        for (long t = f0; t < f1; ++t)
-        {
-            pe += fperc[(size_t)t];
-            he += fharm[(size_t)t];
-            for (int k = 0; k < 6; ++k) band[k] += fband[(size_t)t * 6 + (size_t)k];
-        }
+        double band[6] = {0, 0, 0, 0, 0, 0}, on = 0;
+        for (long t = f0; t < f1; ++t) for (int k = 0; k < 6; ++k) band[k] += fband[(size_t)t * 6 + (size_t)k];
         const long o0 = (long)(b.start * fps), o1 = std::min(nfr, (long)(b.end * fps));
         for (long t = o0; t < o1; ++t) on += onset[(size_t)t];
         b.onset = o1 > o0 ? (float)(on / (double)(o1 - o0)) : 0.0f;
-        b.perc = pe + he > 0 ? (float)(pe / (pe + he)) : 0.0f;
         double btot = 0;
         for (double v : band) btot += v;
         b.bass = btot > 0 ? (float)(band[0] / btot) : 0.0f;
@@ -572,11 +509,32 @@ Analysis analyze(const float *s, size_t n, double sr)
         for (int k = 0; k < 12; ++k) { l2 += c[k] * c[k]; mx = std::max(mx, c[k]); sum += c[k]; }
         l2 = std::sqrt(l2);
         for (int k = 0; k < 12; ++k) b.chroma[k] = l2 > 0 ? c[k] / l2 : 0.0f;
-        // peakiness: a few strong pitch classes (a chord) against a flat spread (noise, drums); harmonic share weighs it
+        // peakiness: a few strong pitch classes (a chord) against a flat spread (noise, drums); weighed below by how much is not drums
         const float flat = sum > 0 ? (mx - sum / 12.0f) / mx : 0.0f;
-        b.tonal = flat * (float)(pe + he > 0 ? he / (pe + he) : 0.0);
+        b.tonal = flat;
         a.bars.push_back(b);
         rmsdb.push_back(b.db);
+    }
+    {   // what plays in each half bar, against the loud bars
+        const Parts parts = listen(s, n, sr);
+        std::vector<double> tot;
+        for (Bar &b : a.bars)
+        {
+            double drums = 0, all = 0;
+            for (int h = 0; h < 2; ++h)
+            {
+                const double m = 0.5 * (b.start + b.end);
+                double e = 0;
+                for (int p = 0; p < NPARTS; ++p) { b.part[h][p] = parts.level((Part)p, h ? m : b.start, h ? b.end : m); e += std::pow(10.0, b.part[h][p] / 10.0); }
+                tot.push_back(todb(e));
+                drums += std::pow(10.0, b.part[h][PART_DRUMS] / 10.0);
+                all += e;
+            }
+            b.perc = all > 0 ? (float)(drums / all) : 0.0f;
+            b.tonal *= 1.0f - b.perc;
+        }
+        const float ref = (float)percentile(tot, 0.9);
+        for (Bar &b : a.bars) for (int h = 0; h < 2; ++h) for (int p = 0; p < NPARTS; ++p) b.part[h][p] -= ref;
     }
     if (!rmsdb.empty())
     {
@@ -622,6 +580,9 @@ const char *role_name(int role)
     case ROLE_FULLMIX: return "FULL MIX";
     case ROLE_BREAK: return "BREAK";
     case ROLE_WILD: return "WILD";
+    case ROLE_BREAKDOWN: return "BREAKDOWN";
+    case ROLE_BASSLINE: return "BASSLINE";
+    case ROLE_VOCAL: return "VOCAL";
     default: return "LOOP";
     }
 }
@@ -636,16 +597,24 @@ std::vector<std::vector<float>> bar_vectors(const Analysis &a)
     return bv;
 }
 
-// the most fitting candidate: fit(c) minus similarity to what is picked; no overlap with `taken` unless nothing else fits
-const Cand *choose(const std::vector<Cand> &cs, const std::vector<Pad> &taken, const std::vector<const float *> &vecs,
-                   float (*fit)(const Cand &), float simw, Rng *rng, int topk, int exclude_bar)
+// what a stretch is worth in a role: how clearly it is one (more than 8 dB inside is as clear as it gets), then how well it loops
+float worth(const Cand &c, int role)
 {
-    for (int pass = 0; pass < 3; ++pass)
+    if (role == ROLE_LOOP || role == ROLE_WILD) return c.base;
+    return 0.35f * std::min(8.0f, c.margin[role]) + 0.5f * c.base;
+}
+
+// the most fitting candidate for a role, minus similarity to what is picked; no overlap with `taken` unless nothing else fits.
+// Null when no stretch is one (never for a LOOP).
+const Cand *choose(const std::vector<Cand> &cs, const std::vector<Pad> &taken, const std::vector<const float *> &vecs,
+                   int role, float simw, Rng *rng, int topk, int exclude_bar)
+{
+    for (int pass = 0; pass < (role == ROLE_LOOP || role == ROLE_WILD ? 3 : 2); ++pass)
     {
         std::vector<std::pair<float, const Cand *>> ranked;
         for (const Cand &c : cs)
         {
-            if (c.bar == exclude_bar) continue;
+            if (c.bar == exclude_bar || c.margin[role] < 0) continue;
             bool clash = false;
             for (const Pad &p : taken)
             {
@@ -653,7 +622,7 @@ const Cand *choose(const std::vector<Cand> &cs, const std::vector<Pad> &taken, c
                 if (pass == 1 && p.bar == c.bar) clash = true;   // overlap allowed, the same start is not
             }
             if (clash) continue;
-            ranked.push_back({fit(c) - simw * sim_penalty(c, vecs), &c});
+            ranked.push_back({worth(c, role) - simw * sim_penalty(c, vecs), &c});
         }
         if (ranked.empty()) continue;
         std::sort(ranked.begin(), ranked.end(), [](const std::pair<float, const Cand *> &x, const std::pair<float, const Cand *> &y) {
@@ -665,12 +634,6 @@ const Cand *choose(const std::vector<Cand> &cs, const std::vector<Pad> &taken, c
     }
     return nullptr;
 }
-
-float fit_loop(const Cand &c) { return c.base; }
-float fit_full(const Cand &c) { return 0.4f * c.base + 2.0f * c.fullness; }
-float fit_mel(const Cand &c) { return 0.4f * c.base + 2.0f * c.melodic; }
-float fit_brk(const Cand &c) { return 0.3f * c.base + 2.5f * c.brk; }
-float fit_wild(const Cand &c) { return c.base; }   // the RNG picks among the usable (choose: the best third)
 
 Pad make_pad(const Analysis &a, const Cand &c, int role)
 {
@@ -694,51 +657,42 @@ std::vector<Pad> pick_pads(const Analysis &a, const PadOptions &o)
     std::vector<Pad> pads;
     if (a.bars.empty()) return pads;
     const auto bv = bar_vectors(a);
-    const int LL = clamp_bars(a, o.loop_bars), LB = clamp_bars(a, o.break_bars), LW = clamp_bars(a, o.wild_bars);
-    std::vector<Cand> loops = candidates(a, LL, bv), brks = candidates(a, LB, bv), wild = candidates(a, LW, bv);
-    // a record with no stretch loud enough everywhere: allow every bar
-    if (loops.empty() || brks.empty() || wild.empty())
-    {
+    const int LL = clamp_bars(a, o.loop_bars), LB = clamp_bars(a, o.break_bars);
+    std::vector<Cand> loops = candidates(a, LL, bv), brks = candidates(a, LB, bv);
+    if (loops.empty())
+    {   // a record with no stretch loud enough everywhere: allow every bar
         Analysis b = a;
         for (Bar &x : b.bars) x.valid = true;
-        if (loops.empty()) loops = candidates(b, LL, bv);
+        loops = candidates(b, LL, bv);
         if (brks.empty()) brks = candidates(b, LB, bv);
-        if (wild.empty()) wild = candidates(b, LW, bv);
     }
+    static const int LAYOUT[8] = {ROLE_BREAK, ROLE_BREAKDOWN, ROLE_BASSLINE, ROLE_MELODIC, ROLE_VOCAL, ROLE_FULLMIX, ROLE_LOOP, ROLE_LOOP};
+    // the rarest first, so that a common one does not take its bars
+    static const int ORDER[6] = {0, 2, 1, 4, 3, 5};
+    pads.resize(8);
     std::vector<Pad> taken;
     std::vector<const float *> vecs;
-    auto take = [&](const Cand *c, int role) {
+    bool have[8] = {};
+    auto take = [&](int k, const Cand *c, int role) {
         if (!c) return;
-        taken.push_back(make_pad(a, *c, role));
+        pads[(size_t)k] = make_pad(a, *c, role);
+        have[k] = true;
+        taken.push_back(pads[(size_t)k]);
         vecs.push_back(c->vec);
     };
-    // the break first (it is short and the hardest to find), then the two tagged loops, then four more, as different as they can be
-    take(choose(brks, taken, vecs, fit_brk, 0.0f, nullptr, 1, -1), ROLE_BREAK);
-    take(choose(loops, taken, vecs, fit_full, 0.3f, nullptr, 1, -1), ROLE_FULLMIX);
-    take(choose(loops, taken, vecs, fit_mel, 0.3f, nullptr, 1, -1), ROLE_MELODIC);
-    for (int i = 0; i < 4; ++i) take(choose(loops, taken, vecs, fit_loop, 0.8f, nullptr, 1, -1), ROLE_LOOP);
-    Rng rng(o.seed);
-    if (const Cand *w = choose(wild, taken, vecs, fit_wild, 0.0f, &rng, 1000, -1))
-    {
-        take(w, ROLE_WILD);
-        taken.back().mod = (int)(rng.next() % 3);
-    }
-    // order: the six loops by time, then the break, then the wild card
-    std::vector<Pad> loopsel, rest;
-    for (const Pad &p : taken) (p.role == ROLE_BREAK || p.role == ROLE_WILD ? rest : loopsel).push_back(p);
-    std::sort(loopsel.begin(), loopsel.end(), [](const Pad &x, const Pad &y) { return x.bar < y.bar; });
-    // a short record: fill the loop pads by repeating the best
-    while (!loopsel.empty() && loopsel.size() < 6) loopsel.push_back(loopsel[loopsel.size() % std::max<size_t>(1, loopsel.size())]);
-    pads = loopsel;
-    Pad brk, wl;
-    bool hb = false, hw = false;
-    for (const Pad &p : rest) { if (p.role == ROLE_BREAK) { brk = p; hb = true; } else { wl = p; hw = true; } }
-    if (!hb && !pads.empty()) { brk = pads.front(); brk.role = ROLE_BREAK; }
-    if (!hw && !pads.empty()) { wl = pads.back(); wl.role = ROLE_WILD; }
-    if (pads.empty()) return pads;
-    pads.push_back(brk);
-    pads.push_back(wl);
+    for (int k : ORDER) take(k, choose(LAYOUT[k] == ROLE_BREAK ? brks : loops, taken, vecs, LAYOUT[k], 0.3f, nullptr, 1, -1), LAYOUT[k]);
+    // everything else is a loop, as different from the others as can be; a short record repeats itself
+    for (int k = 7; k >= 0; --k)
+        if (!have[k]) take(k, choose(loops, taken, vecs, ROLE_LOOP, 0.8f, nullptr, 1, -1), ROLE_LOOP);
+    for (int k = 0; k < 8; ++k)
+        if (!have[k]) { if (taken.empty()) return std::vector<Pad>(); pads[(size_t)k] = taken[(size_t)k % taken.size()]; }
     return pads;
+}
+
+float role_margin(const Analysis &a, int role, int bar, int bars)
+{
+    if (bar < 0 || bars < 1 || bar + bars > (int)a.bars.size() || role < 0 || role >= NROLES) return -99.0f;
+    return margin_of(a, usual_parts(a), role, bar, bars);
 }
 
 bool reroll_pad(const Analysis &a, std::vector<Pad> &pads, int idx, uint32_t seed, int bars)
@@ -752,13 +706,17 @@ bool reroll_pad(const Analysis &a, std::vector<Pad> &pads, int idx, uint32_t see
     std::vector<Pad> others;
     std::vector<const float *> vecs;
     for (size_t i = 0; i < pads.size(); ++i) if ((int)i != idx) others.push_back(pads[i]);
-    float (*fit)(const Cand &) = role == ROLE_BREAK ? fit_brk : role == ROLE_MELODIC ? fit_mel : role == ROLE_FULLMIX ? fit_full
-                               : role == ROLE_WILD ? fit_wild : fit_loop;
     Rng rng(seed);
-    const Cand *c = choose(cs, others, vecs, fit, 0.0f, &rng, role == ROLE_WILD ? 1000 : 5, pads[(size_t)idx].bar);
+    int got = role;
+    const Cand *c = choose(cs, others, vecs, role, 0.0f, &rng, role == ROLE_WILD ? 1000 : 5, pads[(size_t)idx].bar);
+    if (!c)
+    {   // the record has no other: a loop
+        got = ROLE_LOOP;
+        c = choose(cs, others, vecs, got, 0.0f, &rng, 5, pads[(size_t)idx].bar);
+    }
     if (!c) return false;
-    const int mod = role == ROLE_WILD ? (int)(rng.next() % 3) : MOD_NONE;
-    pads[(size_t)idx] = make_pad(a, *c, role);
+    const int mod = got == ROLE_WILD ? (int)(rng.next() % 3) : MOD_NONE;
+    pads[(size_t)idx] = make_pad(a, *c, got);
     pads[(size_t)idx].mod = mod;
     return true;
 }

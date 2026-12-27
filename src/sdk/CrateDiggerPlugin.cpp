@@ -685,7 +685,7 @@ static std::string mmss(double t) {
     std::snprintf(b, sizeof b, "%d:%04.1f", (int)t / 60, t - 60 * (int)(t / 60));
     return b;
 }
-static std::string pad_text(Plugin *p, int k) {   /* a pad's caption: "MELODIC  4 BARS  AM" */
+static std::string pad_text(Plugin *p, int k) {   /* a pad's caption: "BREAKDOWN 4 BAR C#m" (the longest just fits) */
     if (!p->session || !p->session->ready()) return "";
     const std::vector<cd::Pad> pads = p->session->pads();
     if (k >= (int)pads.size()) return "";
@@ -693,9 +693,11 @@ static std::string pad_text(Plugin *p, int k) {   /* a pad's caption: "MELODIC  
     std::string t = std::string(cd::role_name(q.role));
     if (q.mod == cd::MOD_REVERSE) t += " REV";
     if (q.mod == cd::MOD_SLOW) t += " SLOW";
-    t += "  " + beats_text(p->session->lengthBeats(k));
+    std::string len = beats_text(p->session->lengthBeats(k));
+    if (len.back() == 'S') len.pop_back();
+    t += " " + len;
     const std::string key = cd::key_name(q.key);
-    if (!key.empty()) t += "  " + key;
+    if (!key.empty()) t += " " + key;
     return t;
 }
 static std::string sample_status_text(Plugin *p) {

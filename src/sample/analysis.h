@@ -4,8 +4,8 @@
 // analyze()   tempo, the beat grid (dynamic programming beat tracker), bars (4/4, downbeat from the low band), the key with the
 //             record's tuning offset (vinyl rips are often off pitch), and features per bar (level, drum vs. tonal content, bass,
 //             harmony, timbre).
-// pick_pads() six loops from different parts of the record (one MELODIC: little drum, for Pitch to MIDI; one FULL MIX: drums, bass
-//             and harmony, for Auto Sample Kit), the drum BREAK, and a WILD card (seeded; reversed or slowed).
+// pick_pads() a drum BREAK, a BREAKDOWN (the drums or the bass are out), the BASSLINE, a MELODIC stretch (for Pitch to MIDI), a VOCAL,
+//             a FULL MIX (for Auto Sample Kit) and two LOOPs, from what listen.h hears. A record without one of them gets a LOOP there.
 // reroll_pad() another choice for one pad of the same role.
 #pragma once
 #include <cstddef>
@@ -19,16 +19,18 @@ struct Bar
 {
     double start = 0, end = 0;   // seconds
     float db = -120;             // level, dBFS (RMS)
-    float perc = 0;              // drum share of the energy, 0..1 (harmonic/percussive split)
+    float perc = 0;              // drum share of the energy, 0..1 (listen.h)
     float tonal = 0;             // how clearly pitched (chroma peakiness), 0..1
     float bass = 0;              // share of the energy under 150 Hz
     float onset = 0;             // mean onset strength
     float chroma[12] = {};       // pitch classes, unit length
     float bands[6] = {};         // spectral shape (log energy per band, mean removed)
     bool valid = false;          // loud enough to sample
+    float part[2][4] = {};       // first and second half: level of the drums, bass, other parts and vocals (listen.h), dB against the loud bars
 };
 
-enum PadRole { ROLE_LOOP, ROLE_MELODIC, ROLE_FULLMIX, ROLE_BREAK, ROLE_WILD };
+// saved with a record: append only. WILD is no longer picked; records saved before 3.1 have one
+enum PadRole { ROLE_LOOP, ROLE_MELODIC, ROLE_FULLMIX, ROLE_BREAK, ROLE_WILD, ROLE_BREAKDOWN, ROLE_BASSLINE, ROLE_VOCAL, NROLES };
 enum PadMod { MOD_NONE, MOD_REVERSE, MOD_SLOW };   // SLOW: a 45 played at 33 (x 0.74)
 
 struct Pad
@@ -59,8 +61,8 @@ constexpr int ENV_COLS = 104;
 
 struct PadOptions
 {
-    int loop_bars = 4, break_bars = 2, wild_bars = 1;
-    uint32_t seed = 1;           // the wild card and re-rolls
+    int loop_bars = 4, break_bars = 2;
+    uint32_t seed = 1;           // re-rolls
 };
 
 // mono samples at sr (11025 Hz is plenty; any rate from 8 kHz works)
@@ -72,6 +74,8 @@ std::string key_name(int key);   // "Am", "Eb", "" for -1
 const char *role_name(int role);
 
 // sample-accurate cut: the onset nearest t (within +-win seconds) in a mono buffer, else t
+// how well bars [bar, bar + bars) fit a role, in dB: above 0 they do (tests, tools)
+float role_margin(const Analysis &a, int role, int bar, int bars);
 double snap_onset(const float *mono, size_t n, double sr, double t, double win = 0.035);
 
 } // namespace cd
